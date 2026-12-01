@@ -1,6 +1,6 @@
 {
   "name": "dsh-finder-reveal",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "DeepSeek Harness desktop power-pack: right-click Finder reveal & ZIP export, in-app HTML/SVG/audio/video preview, composer-bar one-tap & auto /compact, and responsive zero-scroll Markdown tables with card view.",
   "type": "module",
   "license": "MIT",
@@ -8,7 +8,7 @@
   "icon": "./assets/icon.svg",
   "repository": {
     "type": "git",
-    "url": "https://github.com/dawangjiaowolaixunshan-dot/dsh-finder-reveal.git"
+    "url": "git+https://github.com/dawangjiaowolaixunshan-dot/dsh-finder-reveal.git"
   },
   "homepage": "https://github.com/dawangjiaowolaixunshan-dot/dsh-finder-reveal#readme",
   "bugs": {

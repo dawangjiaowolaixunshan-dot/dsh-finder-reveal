@@ -4,7 +4,17 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { Readable } from "node:stream";
-import { handleOpenRequest, handleViewRequest, handleZipRequest, normalizeLocalPath, resolveExistingTarget } from "./index.js";
+import {
+  cleanGeneratedTitle,
+  extractSessionDialogSnippet,
+  fallbackSummarizeTitle,
+  generateThreadTopicTitle,
+  handleOpenRequest,
+  handleViewRequest,
+  handleZipRequest,
+  normalizeLocalPath,
+  resolveExistingTarget,
+} from "./index.js";
 
 test("normalizeLocalPath handles file:// URLs, encodings, tilde, and line suffixes", () => {
   assert.equal(
@@ -175,4 +185,55 @@ test("handleZipRequest creates zip and reveals it in Finder", async () => {
   assert.equal(res.status, 200);
   assert.deepEqual(zippedArgs, { src: "/Users/demo/report.md", dst: "/Users/demo/report.md.zip" });
   assert.deepEqual(revealedArgs, { target: "/Users/demo/report.md.zip", reveal: true });
+});
+
+test("cleanGeneratedTitle and fallbackSummarizeTitle distill core topic without filler", () => {
+  assert.equal(cleanGeneratedTitle("标题：「DSH 表格零横滑改造」。"), "DSH 表格零横滑改造");
+  assert.equal(
+    fallbackSummarizeTitle("麻烦帮我把表格排版改成手机端不要左右滑动", ""),
+    "表格排版改成手机端不要左右滑动",
+  );
+  assert.equal(
+    fallbackSummarizeTitle("看看这个", "### 修复多选卡片误判单选问题\n已经定位到根因。"),
+    "修复多选卡片误判单选问题",
+  );
+});
+
+test("generateThreadTopicTitle uses lightweight LLM stream and falls back safely", async () => {
+  const llm = {
+    async *stream(opts) {
+      assert.equal(opts.purpose, "session-title");
+      yield { delta: "“DSH 双端自动起标题”" };
+    },
+  };
+  const t1 = await generateThreadTopicTitle({
+    llm,
+    userText: "帮我加一个像 Codex 一样总结线程中心思想的标题功能",
+    assistantText: "已规划双端同步自动起标题方案",
+  });
+  assert.equal(t1, "DSH 双端自动起标题");
+
+  const brokenLlm = {
+    async *stream() {
+      throw new Error("quota exceeded");
+    },
+  };
+  const t2 = await generateThreadTopicTitle({
+    llm: brokenLlm,
+    userText: "看看这个",
+    assistantText: "### 修复输入框遮挡定位\n已改用原生插槽",
+  });
+  assert.equal(t2, "修复输入框遮挡定位");
+});
+
+test("extractSessionDialogSnippet parses turn count and greeting detection", () => {
+  const snippet = extractSessionDialogSnippet({
+    events: [
+      { type: "user/message", content: "你好" },
+      { type: "assistant/message", content: "你好，有什么可以帮到你？" },
+      { type: "turn/end" },
+    ],
+  });
+  assert.equal(snippet.turnCount, 1);
+  assert.equal(snippet.firstUserIsGreeting, true);
 });

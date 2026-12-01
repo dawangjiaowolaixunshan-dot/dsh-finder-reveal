@@ -293,8 +293,172 @@ export async function handleZipRequest(req, res, { exists = existsSync, runZip =
   return json(200, { ok: true, zipPath });
 }
 
+const GREETING_ONLY_RE = /^(?:你好|您好|hi|hello|hey|在吗|在不在|哈喽|早上好|下午好|晚上好|测试|test)[!！?？。\s]*$/i;
+const FILLER_PREFIX_RE = /^(?:(?:请|麻烦|可以|能不能|帮我|帮忙|我想|我要|我想让你|请你|给我|咱|咱们|再来|顺便|还有|另外|问一下|请问|看一下|看看|这个|那个|这里|这里面|把)[，,、\s]*)+/;
+
+export function cleanGeneratedTitle(raw) {
+  if (typeof raw !== "string") return "";
+  let s = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0) || "";
+  s = s
+    .replace(/^(?:标题|主题|中心思想|会话标题|Title|Topic)\s*[:：\-—]\s*/i, "")
+    .replace(/^["'“”‘’《》「」『』【】\[\]`*\-•\d.\s]+/, "")
+    .replace(/["'“”‘’《》「」『』【】\[\]`。！？!?,，；;:\s]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (s.length > 26) s = s.slice(0, 26).trim();
+  return s;
+}
+
+export function fallbackSummarizeTitle(userText = "", assistantText = "") {
+  const stripNoise = (t) =>
+    String(t || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[*#_>~]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const uClean = stripNoise(userText).replace(FILLER_PREFIX_RE, "").trim();
+  if (uClean.length >= 6 && !GREETING_ONLY_RE.test(uClean)) {
+    const firstClause = uClean.split(/[。！？!?\n]/)[0].trim();
+    const candidate = cleanGeneratedTitle(firstClause.length >= 4 ? firstClause : uClean);
+    if (candidate.length >= 4) return candidate.slice(0, 20);
+  }
+
+  // When user's first message is vague ("看看这个" / screenshot only), extract core heading from assistant's reply.
+  const headingMatch = String(assistantText || "").match(/^#{1,3}\s+([^\n]{4,36})/m);
+  if (headingMatch) {
+    const h = cleanGeneratedTitle(headingMatch[1]);
+    if (h.length >= 4) return h.slice(0, 20);
+  }
+  const aClean = stripNoise(assistantText).replace(FILLER_PREFIX_RE, "").trim();
+  if (aClean.length >= 4) {
+    const firstClause = aClean.split(/[。！？!?\n]/)[0].trim();
+    const candidate = cleanGeneratedTitle(firstClause);
+    if (candidate.length >= 4) return candidate.slice(0, 20);
+  }
+  return cleanGeneratedTitle(uClean || aClean).slice(0, 20);
+}
+
+function extractTextFromContent(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((block) => {
+        if (typeof block === "string") return block;
+        if (block && block.type === "text" && typeof block.text === "string") return block.text;
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  return "";
+}
+
+export function extractSessionDialogSnippet(session) {
+  const rawEvents = Array.isArray(session?.events)
+    ? session.events
+    : Array.isArray(session?.log)
+      ? session.log
+      : typeof session?.getEvents === "function"
+        ? session.getEvents()
+        : [];
+  const rawMessages = Array.isArray(session?.messages) ? session.messages : [];
+
+  const userMsgs = [];
+  const assistantMsgs = [];
+  let turnCount = 0;
+
+  for (const ev of rawEvents) {
+    if (!ev || typeof ev !== "object") continue;
+    if (ev.type === "turn/end") turnCount++;
+    const msg = ev.message || ev.data?.message || ev.payload?.message;
+    if (msg && typeof msg === "object") {
+      const role = msg.role;
+      const text = extractTextFromContent(msg.content).trim();
+      if (!text || text.startsWith("/")) continue;
+      if (role === "user") userMsgs.push(text);
+      else if (role === "assistant") assistantMsgs.push(text);
+      continue;
+    }
+    if (ev.type === "user/message" || ev.type === "message/user") {
+      const text = extractTextFromContent(ev.content ?? ev.data?.content ?? ev.text).trim();
+      if (text && !text.startsWith("/")) userMsgs.push(text);
+    } else if (ev.type === "assistant/message" || ev.type === "message/assistant") {
+      const text = extractTextFromContent(ev.content ?? ev.data?.content ?? ev.text).trim();
+      if (text) assistantMsgs.push(text);
+    }
+  }
+
+  if (userMsgs.length === 0 && assistantMsgs.length === 0 && rawMessages.length > 0) {
+    for (const msg of rawMessages) {
+      const text = extractTextFromContent(msg?.content).trim();
+      if (!text || text.startsWith("/")) continue;
+      if (msg.role === "user") userMsgs.push(text);
+      else if (msg.role === "assistant") assistantMsgs.push(text);
+    }
+    if (turnCount === 0 && assistantMsgs.length > 0) turnCount = assistantMsgs.length;
+  }
+
+  return {
+    userText: userMsgs.slice(0, 2).join("\n").slice(0, 500),
+    assistantText: assistantMsgs.slice(0, 2).join("\n").slice(0, 600),
+    turnCount,
+    firstUserIsGreeting: userMsgs.length > 0 && (userMsgs[0].length < 6 || GREETING_ONLY_RE.test(userMsgs[0])),
+  };
+}
+
+export async function generateThreadTopicTitle({ llm, userText, assistantText, provider, model } = {}) {
+  const fallback = fallbackSummarizeTitle(userText, assistantText);
+  if (!llm || typeof llm.stream !== "function") return fallback;
+
+  const prompt = [
+    "请根据下面这段对话的核心意图，提炼一个简洁的简体中文线程标题（6到16个字）。",
+    "要求：",
+    "1. 概括「这个线程要完成什么任务/解决什么问题」的中心思想，绝不照抄用户口语第一句；",
+    "2. 只输出标题本身，不要加引号、书名号、序号、前缀或末尾标点。",
+    "",
+    `用户首轮需求：\n${(userText || "(无文字，可能仅附图片)").slice(0, 450)}`,
+    assistantText ? `\n助手核心回应：\n${assistantText.slice(0, 500)}` : "",
+  ].join("\n");
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  try {
+    let raw = "";
+    const stream = llm.stream({
+      purpose: "session-title",
+      ...(provider ? { provider } : {}),
+      ...(model ? { model } : {}),
+      maxTokens: 48,
+      signal: controller.signal,
+      messages: [{ role: "user", content: prompt }],
+    });
+    for await (const chunk of stream) {
+      if (typeof chunk === "string") raw += chunk;
+      else if (typeof chunk?.delta === "string") raw += chunk.delta;
+      else if (typeof chunk?.text === "string") raw += chunk.text;
+      else if (chunk?.type === "text-delta" && typeof chunk?.textDelta === "string") raw += chunk.textDelta;
+      if (raw.length > 120) break;
+    }
+    const cleaned = cleanGeneratedTitle(raw);
+    return cleaned.length >= 3 ? cleaned : fallback;
+  } catch {
+    return fallback;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export function apply(ctx, config = {}) {
   if (config?.enabled === false) return;
+
   ctx.inject(["webServer"], (sub) => {
     const webServer = sub.get("webServer");
     if (!webServer || typeof webServer.register !== "function") return;
@@ -325,4 +489,98 @@ export function apply(ctx, config = {}) {
       if (typeof d3 === "function") d3();
     };
   });
+
+  // Auto-summarize thread topic title (Codex / Claude Code style) on turn 1 (and refine on turn 2 if turn 1 was a greeting).
+  if (config?.autoTitle !== false && typeof ctx.on === "function") {
+    const sessionState = new Map();
+    const offEvent = ctx.on("session/event", (session, event) => {
+      if (!session || !event || event.type !== "turn/end") return;
+      if (event.reason?.kind === "error" || event.data?.reason?.kind === "error") return;
+      const sid = String(session.id || session.sessionId || "");
+      if (!sid) return;
+
+      const titles = ctx.get?.("sessionTitle");
+      if (!titles || typeof titles.rename !== "function") return;
+
+      const st = sessionState.get(sid) || { titledAtTurn: 0, inFlight: false };
+      if (st.inFlight) return;
+
+      const snippet = extractSessionDialogSnippet(session);
+      if (!snippet.userText && !snippet.assistantText) return;
+      const turn = Math.max(1, snippet.turnCount);
+
+      const shouldRun =
+        (st.titledAtTurn === 0 && turn >= 1) ||
+        (st.titledAtTurn === 1 && snippet.firstUserIsGreeting && turn >= 2);
+      if (!shouldRun) return;
+
+      st.inFlight = true;
+      sessionState.set(sid, st);
+      const llm = ctx.get?.("llm") ?? ctx.llm ?? null;
+      void generateThreadTopicTitle({
+        llm,
+        userText: snippet.userText,
+        assistantText: snippet.assistantText,
+        provider: config?.titleProvider,
+        model: config?.titleModel,
+      })
+        .then((topic) => {
+          if (topic && topic.length >= 3) {
+            try {
+              titles.rename(session, topic);
+              st.titledAtTurn = turn;
+            } catch {}
+          }
+        })
+        .finally(() => {
+          st.inFlight = false;
+          sessionState.set(sid, st);
+        });
+    });
+    if (typeof offEvent === "function" && typeof ctx.effect === "function") {
+      ctx.effect(() => offEvent);
+    }
+  }
+
+  // Register /title command (works on both Desktop and DSH Go mobile).
+  const commandsSvc = ctx.commands ?? ctx.get?.("commands") ?? null;
+  if (commandsSvc && typeof commandsSvc.register === "function") {
+    try {
+      const disposeCmd = commandsSvc.register({
+        name: "title",
+        description: "自动提炼本会话中心思想作为标题（或 /title 自定义标题）",
+        input: { hint: "[留空自动提炼 | 自定义标题]" },
+        handler: async (invocation) => {
+          const session = invocation?.session ?? invocation?.agent?.session;
+          const titles = ctx.get?.("sessionTitle");
+          if (!session || !titles || typeof titles.rename !== "function") {
+            return "当前环境暂不支持修改会话标题。";
+          }
+          const custom = cleanGeneratedTitle(String(invocation?.rawInput ?? invocation?.input ?? ""));
+          if (custom.length >= 2) {
+            titles.rename(session, custom);
+            return `已将本会话标题修改为：**${custom}**`;
+          }
+          const snippet = extractSessionDialogSnippet(session);
+          const llm = ctx.get?.("llm") ?? ctx.llm ?? null;
+          const topic = await generateThreadTopicTitle({
+            llm,
+            userText: snippet.userText,
+            assistantText: snippet.assistantText,
+            provider: config?.titleProvider,
+            model: config?.titleModel,
+          });
+          if (!topic) return "暂未提取到足够的对话内容，无法生成标题。";
+          titles.rename(session, topic);
+          return `已根据本线程中心思想更新标题为：**${topic}**`;
+        },
+      });
+      if (typeof ctx.effect === "function") {
+        ctx.effect(() => () => {
+          if (typeof disposeCmd === "function") disposeCmd();
+          else disposeCmd?.dispose?.();
+        });
+      }
+    } catch {}
+  }
 }
