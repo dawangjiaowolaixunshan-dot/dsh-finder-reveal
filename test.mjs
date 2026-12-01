@@ -226,14 +226,17 @@ test("generateThreadTopicTitle uses lightweight LLM stream and falls back safely
   assert.equal(t2, "修复输入框遮挡定位");
 });
 
-test("extractSessionDialogSnippet parses turn count and greeting detection", () => {
+test("extractSessionDialogSnippet parses DSH 0.2 snapshotEvents() and filters system messages", () => {
   const snippet = extractSessionDialogSnippet({
-    events: [
-      { type: "user/message", content: "你好" },
-      { type: "assistant/message", content: "你好，有什么可以帮到你？" },
+    snapshotEvents: () => [
+      { type: "user/message", data: { source: { kind: "system" }, content: [{ type: "text", text: "System prompt" }] } },
+      { type: "user/message", data: { source: { kind: "user" }, content: [{ type: "text", text: "你好" }] } },
+      { type: "assistant/message", data: { content: [{ type: "text", text: "你好，有什么可以帮到你？" }] } },
       { type: "turn/end" },
     ],
   });
   assert.equal(snippet.turnCount, 1);
   assert.equal(snippet.firstUserIsGreeting, true);
+  assert.equal(snippet.userText, "你好");
+  assert.equal(snippet.assistantText, "你好，有什么可以帮到你？");
 });

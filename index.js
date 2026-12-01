@@ -362,13 +362,16 @@ function extractTextFromContent(content) {
 }
 
 export function extractSessionDialogSnippet(session) {
-  const rawEvents = Array.isArray(session?.events)
-    ? session.events
-    : Array.isArray(session?.log)
-      ? session.log
-      : typeof session?.getEvents === "function"
-        ? session.getEvents()
-        : [];
+  const rawEvents =
+    typeof session?.snapshotEvents === "function"
+      ? session.snapshotEvents()
+      : Array.isArray(session?.events)
+        ? session.events
+        : Array.isArray(session?.log)
+          ? session.log
+          : typeof session?.getEvents === "function"
+            ? session.getEvents()
+            : [];
   const rawMessages = Array.isArray(session?.messages) ? session.messages : [];
 
   const userMsgs = [];
@@ -377,7 +380,22 @@ export function extractSessionDialogSnippet(session) {
 
   for (const ev of rawEvents) {
     if (!ev || typeof ev !== "object") continue;
-    if (ev.type === "turn/end") turnCount++;
+    if (ev.type === "turn/end") {
+      turnCount++;
+      continue;
+    }
+    if (ev.type === "user/message" || ev.type === "message/user") {
+      const srcKind = ev.data?.source?.kind ?? ev.source?.kind;
+      if (srcKind && srcKind !== "user") continue;
+      const text = extractTextFromContent(ev.data?.content ?? ev.data?.message?.content ?? ev.content ?? ev.text).trim();
+      if (text && !text.startsWith("/")) userMsgs.push(text);
+      continue;
+    }
+    if (ev.type === "assistant/message" || ev.type === "message/assistant") {
+      const text = extractTextFromContent(ev.data?.content ?? ev.data?.message?.content ?? ev.content ?? ev.text).trim();
+      if (text) assistantMsgs.push(text);
+      continue;
+    }
     const msg = ev.message || ev.data?.message || ev.payload?.message;
     if (msg && typeof msg === "object") {
       const role = msg.role;
@@ -385,14 +403,6 @@ export function extractSessionDialogSnippet(session) {
       if (!text || text.startsWith("/")) continue;
       if (role === "user") userMsgs.push(text);
       else if (role === "assistant") assistantMsgs.push(text);
-      continue;
-    }
-    if (ev.type === "user/message" || ev.type === "message/user") {
-      const text = extractTextFromContent(ev.content ?? ev.data?.content ?? ev.text).trim();
-      if (text && !text.startsWith("/")) userMsgs.push(text);
-    } else if (ev.type === "assistant/message" || ev.type === "message/assistant") {
-      const text = extractTextFromContent(ev.content ?? ev.data?.content ?? ev.text).trim();
-      if (text) assistantMsgs.push(text);
     }
   }
 
@@ -493,10 +503,15 @@ export function apply(ctx, config = {}) {
   // Auto-summarize thread topic title (Codex / Claude Code style) on turn 1 (and refine on turn 2 if turn 1 was a greeting).
   if (config?.autoTitle !== false && typeof ctx.on === "function") {
     const sessionState = new Map();
-    const offEvent = ctx.on("session/event", (session, event) => {
-      if (!session || !event || event.type !== "turn/end") return;
+    const offEvent = ctx.on("session/event", (sessionOrId, event) => {
+      if (!sessionOrId || !event || event.type !== "turn/end") return;
       if (event.reason?.kind === "error" || event.data?.reason?.kind === "error") return;
-      const sid = String(session.id || session.sessionId || "");
+      const session =
+        typeof sessionOrId === "string"
+          ? ctx.get?.("sessions")?.get?.(sessionOrId) ?? null
+          : sessionOrId;
+      if (!session) return;
+      const sid = String(session.id || session.sessionId || (typeof sessionOrId === "string" ? sessionOrId : ""));
       if (!sid) return;
 
       const titles = ctx.get?.("sessionTitle");
@@ -551,7 +566,10 @@ export function apply(ctx, config = {}) {
         description: "自动提炼本会话中心思想作为标题（或 /title 自定义标题）",
         input: { hint: "[留空自动提炼 | 自定义标题]" },
         handler: async (invocation) => {
-          const session = invocation?.session ?? invocation?.agent?.session;
+          const session =
+            invocation?.session ??
+            invocation?.agent?.session ??
+            (invocation?.sessionId ? ctx.get?.("sessions")?.get?.(invocation.sessionId) : null);
           const titles = ctx.get?.("sessionTitle");
           if (!session || !titles || typeof titles.rename !== "function") {
             return "当前环境暂不支持修改会话标题。";
