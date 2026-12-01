@@ -1,10 +1,22 @@
 import { execFile } from "node:child_process";
-import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, extname, isAbsolute, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const name = "dsh-finder-reveal";
+export const inject = {
+  optional: ["webServer", "sessionTitle", "sessions", "llm", "commands"],
+};
+
+function writePluginLog(msg, detail) {
+  try {
+    const dir = join(homedir(), ".dsh", "logs");
+    mkdirSync(dir, { recursive: true });
+    const line = `[${new Date().toISOString()}] [dsh-finder-reveal] ${msg}${detail ? " " + JSON.stringify(detail) : ""}\n`;
+    appendFileSync(join(dir, "dsh-finder-reveal.log"), line, "utf8");
+  } catch {}
+}
 
 /**
  * Normalize a raw path/URL from the DSH UI into a local absolute path.
@@ -466,39 +478,64 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
   }
 }
 
+function mountFinderRoutes(scope, webServer) {
+  if (!webServer || typeof webServer.register !== "function") return false;
+  const registerPrefix = () =>
+    webServer.register({
+      kind: "prefix",
+      path: "/plugins/finder-reveal",
+      handler: (req, res) => {
+        let pathname = "";
+        try {
+          pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
+        } catch {
+          pathname = String(req.url || "").split("?")[0];
+        }
+        if (pathname === "/plugins/finder-reveal/open") {
+          void handleOpenRequest(req, res);
+          return;
+        }
+        if (pathname === "/plugins/finder-reveal/view") {
+          handleViewRequest(req, res);
+          return;
+        }
+        if (pathname === "/plugins/finder-reveal/zip") {
+          void handleZipRequest(req, res);
+          return;
+        }
+        res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: "未知路由" }));
+      },
+    });
+  if (typeof scope?.effect === "function") {
+    scope.effect(registerPrefix);
+  } else {
+    registerPrefix();
+  }
+  writePluginLog("webServer prefix route registered", { path: "/plugins/finder-reveal" });
+  return true;
+}
+
 export function apply(ctx, config = {}) {
   if (config?.enabled === false) return;
-
-  ctx.inject(["webServer"], (sub) => {
-    const webServer = sub.get("webServer");
-    if (!webServer || typeof webServer.register !== "function") return;
-    const d1 = webServer.register({
-      kind: "exact",
-      path: "/plugins/finder-reveal/open",
-      handler: (req, res) => {
-        void handleOpenRequest(req, res);
-      },
-    });
-    const d2 = webServer.register({
-      kind: "exact",
-      path: "/plugins/finder-reveal/view",
-      handler: (req, res) => {
-        handleViewRequest(req, res);
-      },
-    });
-    const d3 = webServer.register({
-      kind: "exact",
-      path: "/plugins/finder-reveal/zip",
-      handler: (req, res) => {
-        void handleZipRequest(req, res);
-      },
-    });
-    return () => {
-      if (typeof d1 === "function") d1();
-      if (typeof d2 === "function") d2();
-      if (typeof d3 === "function") d3();
-    };
+  writePluginLog("apply started", {
+    hasWebServer: Boolean(ctx?.webServer || ctx?.get?.("webServer")),
+    hasSessionTitle: Boolean(ctx?.sessionTitle || ctx?.get?.("sessionTitle")),
+    hasCommands: Boolean(ctx?.commands || ctx?.get?.("commands")),
   });
+
+  let routesMounted = false;
+  const directWs = ctx?.webServer ?? ctx?.get?.("webServer");
+  if (directWs) {
+    routesMounted = mountFinderRoutes(ctx, directWs);
+  }
+  if (!routesMounted && typeof ctx?.inject === "function") {
+    ctx.inject(["webServer"], (sub) => {
+      if (routesMounted) return;
+      const ws = sub?.webServer ?? sub?.get?.("webServer");
+      if (ws) routesMounted = mountFinderRoutes(sub, ws);
+    });
+  }
 
   // Auto-summarize thread topic title (Codex / Claude Code style) on turn 1 (and refine on turn 2 if turn 1 was a greeting).
   if (config?.autoTitle !== false && typeof ctx.on === "function") {
@@ -602,3 +639,5 @@ export function apply(ctx, config = {}) {
     } catch {}
   }
 }
+
+export default { name, inject, apply };
