@@ -1,0 +1,74 @@
+{
+  "name": "dsh-finder-reveal",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness desktop power-pack: right-click Finder reveal & ZIP export, in-app HTML/SVG/audio/video preview, composer-bar one-tap & auto /compact, and responsive zero-scroll Markdown tables with card view.",
+  "type": "module",
+  "license": "MIT",
+  "author": "dawangjiaowolaixunshan-dot",
+  "icon": "./assets/icon.svg",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dawangjiaowolaixunshan-dot/dsh-finder-reveal.git"
+  },
+  "homepage": "https://github.com/dawangjiaowolaixunshan-dot/dsh-finder-reveal#readme",
+  "bugs": {
+    "url": "https://github.com/dawangjiaowolaixunshan-dot/dsh-finder-reveal/issues"
+  },
+  "main": "./index.js",
+  "exports": {
+    ".": {
+      "import": "./index.js",
+      "default": "./index.js"
+    },
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./icon": "./assets/icon.svg",
+    "./icon.svg": "./assets/icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "assets/icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "slots"
+      ],
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "test": "node --test ./test.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "react": "^18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "finder",
+    "reveal",
+    "preview",
+    "compact",
+    "markdown-table",
+    "macos"
+  ]
+}

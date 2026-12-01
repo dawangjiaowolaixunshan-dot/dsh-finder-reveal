@@ -1,0 +1,6 @@
+# dsh-finder-reveal bundle patch
+- insert:
+    - id: finder-reveal
+      name: "dsh-finder-reveal"
+      config:
+        enabled: true
