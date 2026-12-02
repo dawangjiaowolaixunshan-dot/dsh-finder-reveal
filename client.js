@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const TOAST_ID = "dsh-finder-reveal-toast";
     const MODAL_ID = "dsh-finder-reveal-preview-modal";
     const DOCK_ID = "dsh-finder-reveal-dock";
+    const RADAR_DRAWER_ID = "dsh-finder-reveal-radar-drawer";
     const AUTO_COMPACT_KEY = "dfr_auto_compact_v1";
     const COLLAPSED_KEY = "dfr_dock_collapsed_v1";
 
@@ -340,6 +341,56 @@ table[data-dfr-table="1"] code {
 #${MODAL_ID} .dfr-table-modal-body th {
   background: rgba(127, 127, 127, 0.14);
   font-weight: 600;
+}
+#${RADAR_DRAWER_ID} {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: min(460px, 92vw);
+  height: 100vh;
+  z-index: 2147483644;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface, var(--surface, #16181d));
+  color: var(--text-primary, #f3f4f6);
+  border-left: 1px solid rgba(127, 127, 127, 0.28);
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.34);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+}
+#${RADAR_DRAWER_ID} .dfr-radar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.22);
+  font-size: 13px;
+  font-weight: 600;
+}
+#${RADAR_DRAWER_ID} .dfr-radar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#${RADAR_DRAWER_ID} .dfr-radar-btn {
+  appearance: none;
+  border: 1px solid rgba(127, 127, 127, 0.32);
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+#${RADAR_DRAWER_ID} .dfr-radar-btn:hover {
+  background: rgba(127, 127, 127, 0.16);
+}
+#${RADAR_DRAWER_ID} iframe {
+  flex: 1 1 auto;
+  width: 100%;
+  border: 0;
+  display: block;
+  background: transparent;
 }
 `;
 
@@ -1083,6 +1134,17 @@ table[data-dfr-table="1"] code {
             h(
               "button",
               {
+                key: "radar",
+                type: "button",
+                className: "dfr-pill",
+                title: "一键呼出/收起任务进度板（实时施工直播）",
+                onClick: () => toggleTaskRadarDrawer(),
+              },
+              "📡 直播",
+            ),
+            h(
+              "button",
+              {
                 key: "toggle",
                 type: "button",
                 className: "dfr-pill dfr-pill--toggle",
@@ -1094,6 +1156,61 @@ table[data-dfr-table="1"] code {
           ),
         );
       };
+    }
+
+    function dismissTaskRadarDrawer() {
+      document.getElementById(RADAR_DRAWER_ID)?.remove();
+    }
+
+    function openTaskRadarDrawer() {
+      dismissTaskRadarDrawer();
+      const drawer = document.createElement("aside");
+      drawer.id = RADAR_DRAWER_ID;
+      drawer.setAttribute("role", "complementary");
+      drawer.setAttribute("aria-label", "任务进度板 · 实时施工直播");
+
+      const head = document.createElement("div");
+      head.className = "dfr-radar-head";
+      const title = document.createElement("span");
+      title.textContent = "📡 施工直播 · 任务进度板";
+
+      const actions = document.createElement("div");
+      actions.className = "dfr-radar-actions";
+
+      const iframe = document.createElement("iframe");
+      const buildUrl = () => `${getApiOrigin()}/plugins/task-radar/view?_t=${Date.now()}`;
+      iframe.src = buildUrl();
+      iframe.title = "任务进度板 · 实时施工直播";
+
+      const reloadBtn = document.createElement("button");
+      reloadBtn.type = "button";
+      reloadBtn.className = "dfr-radar-btn";
+      reloadBtn.textContent = "刷新";
+      reloadBtn.onclick = () => {
+        iframe.src = buildUrl();
+      };
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "dfr-radar-btn";
+      closeBtn.textContent = "收起";
+      closeBtn.onclick = dismissTaskRadarDrawer;
+
+      actions.appendChild(reloadBtn);
+      actions.appendChild(closeBtn);
+      head.appendChild(title);
+      head.appendChild(actions);
+      drawer.appendChild(head);
+      drawer.appendChild(iframe);
+      document.body.appendChild(drawer);
+    }
+
+    function toggleTaskRadarDrawer() {
+      if (document.getElementById(RADAR_DRAWER_ID)) {
+        dismissTaskRadarDrawer();
+      } else {
+        openTaskRadarDrawer();
+      }
     }
 
     function apply(ctx) {
@@ -1125,6 +1242,47 @@ table[data-dfr-table="1"] code {
           console.warn("[dsh-finder-reveal] failed to mount input right slot:", err);
         }
 
+        // Register a native sidebar tab in dsh-better-sidebar (optional — safe no-op if absent).
+        let disposeRadarSidebarTab = null;
+        try {
+          const mountRadarTab = (bs) => {
+            if (!bs || typeof bs.registerTab !== "function" || disposeRadarSidebarTab) return;
+            const React = resolveReact();
+            if (!React || typeof React.createElement !== "function") return;
+            const h = React.createElement;
+            disposeRadarSidebarTab = bs.registerTab({
+              id: "dfr-task-radar",
+              title: "施工直播",
+              description: "实时查看任务进度板、鎏金星盘走时与双池额度账本",
+              icon: () => h("span", { style: { fontSize: "13px", lineHeight: 1 } }, "📡"),
+              order: 35,
+              single: true,
+              component: () =>
+                h("iframe", {
+                  src: `${getApiOrigin()}/plugins/task-radar/view`,
+                  title: "任务进度板 · 实时施工直播",
+                  style: {
+                    width: "100%",
+                    height: "100%",
+                    border: "0",
+                    display: "block",
+                    background: "transparent",
+                  },
+                }),
+            });
+          };
+          const directBs = ctx?.betterSidebar ?? ctx?.get?.("betterSidebar");
+          if (directBs) {
+            mountRadarTab(directBs);
+          } else if (typeof ctx?.inject === "function") {
+            ctx.inject(["betterSidebar"], (sub) => {
+              mountRadarTab(sub?.betterSidebar ?? sub?.get?.("betterSidebar"));
+            });
+          }
+        } catch (err) {
+          console.warn("[dsh-finder-reveal] failed to register betterSidebar task-radar tab:", err);
+        }
+
         const onContextMenu = (e) => {
           const filePath = extractPathFromTarget(e.target);
           if (!filePath) return;
@@ -1154,6 +1312,7 @@ table[data-dfr-table="1"] code {
           if (e.key === "Escape") {
             dismissMenu();
             dismissPreviewModal();
+            dismissTaskRadarDrawer();
           }
         };
 
@@ -1189,10 +1348,14 @@ table[data-dfr-table="1"] code {
         return () => {
           dismissMenu();
           dismissPreviewModal();
+          dismissTaskRadarDrawer();
           if (tableTimer) clearTimeout(tableTimer);
           if (tableObserver) tableObserver.disconnect();
           try {
             if (typeof disposeDockSlot === "function") disposeDockSlot();
+          } catch {}
+          try {
+            if (typeof disposeRadarSidebarTab === "function") disposeRadarSidebarTab();
           } catch {}
           document.getElementById(DOCK_ID)?.remove();
           document.removeEventListener("click", onClick, true);
