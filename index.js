@@ -5,16 +5,13 @@ import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const name = "dsh-finder-reveal";
-export const inject = {
-  optional: ["webServer", "sessionTitle", "sessions", "llm", "commands"],
-};
+export const inject = ["commands"];
 
+const __pluginDir = dirname(fileURLToPath(import.meta.url));
 function writePluginLog(msg, detail) {
   try {
-    const dir = join(homedir(), ".dsh", "logs");
-    mkdirSync(dir, { recursive: true });
     const line = `[${new Date().toISOString()}] [dsh-finder-reveal] ${msg}${detail ? " " + JSON.stringify(detail) : ""}\n`;
-    appendFileSync(join(dir, "dsh-finder-reveal.log"), line, "utf8");
+    appendFileSync(join(__pluginDir, "runtime.log"), line, "utf8");
   } catch {}
 }
 
@@ -690,33 +687,7 @@ export function apply(ctx, config = {}) {
       }
     } catch {}
 
-    // Bridge /compact to /acompact (dsh-agy-link) or /acp (billion-context) when native /compact is disabled.
-    const hasNativeCompact = (() => {
-      try {
-        if (commandsSvc.get?.("compact")) return true;
-        const list = typeof commandsSvc.list === "function" ? commandsSvc.list() : [];
-        return Array.isArray(list) && list.some((c) => c?.name === "compact");
-      } catch {
-        return false;
-      }
-    })();
-    if (!hasNativeCompact) {
-      try {
-        const disposeCompact = commandsSvc.register({
-          name: "compact",
-          description: "智能桥接上下文压缩（自动转发至 /acompact 或 /acp）",
-          input: { hint: "[可选保留焦点]" },
-          handler: (invocation) => forwardCompactCommand(commandsSvc, invocation),
-        });
-        writePluginLog("registered /compact bridge command");
-        if (typeof ctx.effect === "function") {
-          ctx.effect(() => () => {
-            if (typeof disposeCompact === "function") disposeCompact();
-            else disposeCompact?.dispose?.();
-          });
-        }
-      } catch {}
-    }
+    // /compact 桥接已统一由 dsh-go-effort 维护，避免两插件重复抢注同一命令名。
   }
 }
 

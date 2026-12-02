@@ -988,8 +988,8 @@ table[data-dfr-table="1"] code {
               const now = Date.now();
               if (now - lastAutoRef.current > 90_000) {
                 lastAutoRef.current = now;
-                if (sendToComposer("/compact", { autoSubmit: true })) {
-                  showToast(`上下文已达 ${nextPct}%，已自动触发 /compact 压缩`);
+                if (sendToComposer("/acompact", { autoSubmit: true })) {
+                  showToast(`上下文已达 ${nextPct}%，已自动触发 /acompact 压缩`);
                 }
               }
             }
@@ -1004,8 +1004,8 @@ table[data-dfr-table="1"] code {
             showToast("当前正在回复中，稍等片刻再压缩");
             return;
           }
-          if (sendToComposer("/compact", { autoSubmit: true })) {
-            showToast("已发送 /compact 压缩上下文");
+          if (sendToComposer("/acompact", { autoSubmit: true })) {
+            showToast("已发送 /acompact 压缩上下文");
           }
         };
 
@@ -1060,7 +1060,7 @@ table[data-dfr-table="1"] code {
                 key: "compact",
                 type: "button",
                 className: compactClass,
-                title: "一键发送 /compact 压缩上下文",
+                title: "一键发送 /acompact 压缩上下文",
                 onClick: onCompactClick,
               },
               compactLabel,
@@ -1072,7 +1072,7 @@ table[data-dfr-table="1"] code {
                   key: "auto",
                   type: "button",
                   className: autoCompact ? "dfr-pill dfr-pill--on" : "dfr-pill",
-                  title: "上下文 ≥85% 且空闲时自动发送 /compact",
+                  title: "上下文 ≥85% 且空闲时自动发送 /acompact",
                   onClick: onToggleAuto,
                 },
                 autoCompact ? "自动压缩:开" : "自动压缩:关",
