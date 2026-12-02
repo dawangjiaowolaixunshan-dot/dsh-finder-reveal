@@ -433,42 +433,101 @@ export function extractSessionDialogSnippet(session) {
   };
 }
 
-export async function generateThreadTopicTitle({ llm, userText, assistantText, provider, model } = {}) {
+async function pickTitleModel(llm, preferredProvider, preferredModel) {
+  if (preferredProvider && preferredModel) {
+    return { provider: preferredProvider, model: preferredModel };
+  }
+  try {
+    const models =
+      typeof llm?.listModels === "function"
+        ? await llm.listModels()
+        : typeof llm?.discoverModels === "function"
+          ? await llm.discoverModels()
+          : [];
+    const list = Array.isArray(models) ? models : [];
+    const preferIds = ["gemini-4-hydrogen", "gemini-4-neon", "gemini-3.8-flash", "gemini-2.5-flash"];
+    for (const wanted of preferIds) {
+      const hit = list.find(
+        (m) =>
+          m &&
+          m.provider === "antigravity" &&
+          (m.id === wanted || m.model === wanted),
+      );
+      if (hit) return { provider: hit.provider, model: hit.id || hit.model };
+    }
+    const agyAny = list.find((m) => m && m.provider === "antigravity" && (m.id || m.model));
+    if (agyAny) return { provider: agyAny.provider, model: agyAny.id || agyAny.model };
+    const anyModel = list.find((m) => m && m.provider && (m.id || m.model));
+    if (anyModel) return { provider: anyModel.provider, model: anyModel.id || anyModel.model };
+  } catch {}
+  return {
+    provider: preferredProvider || "antigravity",
+    model: preferredModel || "gemini-4-hydrogen",
+  };
+}
+
+function extractChunkText(chunk) {
+  if (typeof chunk === "string") return chunk;
+  if (!chunk || typeof chunk !== "object") return "";
+  if (chunk.type === "thinking" || chunk.type === "thinking_delta" || chunk.type === "reasoning_delta") return "";
+  if (typeof chunk.text === "string") return chunk.text;
+  if (typeof chunk.delta === "string") return chunk.delta;
+  if (typeof chunk.textDelta === "string") return chunk.textDelta;
+  if (typeof chunk.text_delta === "string") return chunk.text_delta;
+  if (typeof chunk.delta?.text === "string") return chunk.delta.text;
+  if (chunk.type === "text" && typeof chunk.content === "string") return chunk.content;
+  return "";
+}
+
+export async function generateThreadTopicTitle({ llm, userText, assistantText, provider, model, onLog } = {}) {
   const fallback = fallbackSummarizeTitle(userText, assistantText);
   if (!llm || typeof llm.stream !== "function") return fallback;
 
   const prompt = [
     "请根据下面这段对话的核心意图，提炼一个简洁的简体中文线程标题（6到16个字）。",
     "要求：",
-    "1. 概括「这个线程要完成什么任务/解决什么问题」的中心思想，绝不照抄用户口语第一句；",
+    "1. 概括「这个线程要完成什么任务/解决什么问题」的中心思想，绝不照抄用户口语第一句，也不要照抄文件路径；",
     "2. 只输出标题本身，不要加引号、书名号、序号、前缀或末尾标点。",
     "",
     `用户首轮需求：\n${(userText || "(无文字，可能仅附图片)").slice(0, 450)}`,
     assistantText ? `\n助手核心回应：\n${assistantText.slice(0, 500)}` : "",
   ].join("\n");
 
+  const picked = await pickTitleModel(llm, provider, model);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
     let raw = "";
     const stream = llm.stream({
       purpose: "session-title",
-      ...(provider ? { provider } : {}),
-      ...(model ? { model } : {}),
-      maxTokens: 48,
+      provider: picked.provider,
+      model: picked.model,
+      sessionId: "dsh-auto-title",
+      reasoningEffort: "low",
+      maxTokens: 64,
       signal: controller.signal,
-      messages: [{ role: "user", content: prompt }],
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: prompt }],
+          source: { kind: "user" },
+        },
+      ],
     });
     for await (const chunk of stream) {
-      if (typeof chunk === "string") raw += chunk;
-      else if (typeof chunk?.delta === "string") raw += chunk.delta;
-      else if (typeof chunk?.text === "string") raw += chunk.text;
-      else if (chunk?.type === "text-delta" && typeof chunk?.textDelta === "string") raw += chunk.textDelta;
+      const piece = extractChunkText(chunk);
+      if (piece) raw += piece;
       if (raw.length > 120) break;
     }
     const cleaned = cleanGeneratedTitle(raw);
+    onLog?.("llm title generated", { picked, raw: raw.slice(0, 80), cleaned });
     return cleaned.length >= 3 ? cleaned : fallback;
-  } catch {
+  } catch (err) {
+    onLog?.("llm title failed, using fallback", {
+      picked,
+      error: err instanceof Error ? err.message : String(err),
+      fallback,
+    });
     return fallback;
   } finally {
     clearTimeout(timeout);
