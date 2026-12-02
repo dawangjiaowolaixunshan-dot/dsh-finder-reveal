@@ -477,39 +477,31 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
 
 function mountFinderRoutes(scope, webServer) {
   if (!webServer || typeof webServer.register !== "function") return false;
-  const registerPrefix = () =>
-    webServer.register({
-      kind: "prefix",
-      path: "/plugins/finder-reveal",
-      handler: (req, res) => {
-        let pathname = "";
+  if (globalThis.__DSH_FINDER_ROUTES_MOUNTED__) return true;
+  globalThis.__DSH_FINDER_ROUTES_MOUNTED__ = true;
+  const routes = [
+    { kind: "exact", path: "/plugins/finder-reveal/open", handler: (req, res) => void handleOpenRequest(req, res) },
+    { kind: "exact", path: "/plugins/finder-reveal/view", handler: (req, res) => handleViewRequest(req, res) },
+    { kind: "exact", path: "/plugins/finder-reveal/zip", handler: (req, res) => void handleZipRequest(req, res) },
+  ];
+  const registerAll = () => {
+    const disposers = routes.map((route) => webServer.register(route));
+    return () => {
+      globalThis.__DSH_FINDER_ROUTES_MOUNTED__ = false;
+      for (const d of disposers) {
         try {
-          pathname = new URL(req.url || "/", "http://127.0.0.1").pathname;
-        } catch {
-          pathname = String(req.url || "").split("?")[0];
-        }
-        if (pathname === "/plugins/finder-reveal/open") {
-          void handleOpenRequest(req, res);
-          return;
-        }
-        if (pathname === "/plugins/finder-reveal/view") {
-          handleViewRequest(req, res);
-          return;
-        }
-        if (pathname === "/plugins/finder-reveal/zip") {
-          void handleZipRequest(req, res);
-          return;
-        }
-        res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({ ok: false, error: "未知路由" }));
-      },
-    });
+          if (typeof d === "function") d();
+          else d?.dispose?.();
+        } catch {}
+      }
+    };
+  };
   if (typeof scope?.effect === "function") {
-    scope.effect(registerPrefix);
+    scope.effect(registerAll);
   } else {
-    registerPrefix();
+    registerAll();
   }
-  writePluginLog("webServer prefix route registered", { path: "/plugins/finder-reveal" });
+  writePluginLog("webServer exact routes registered", { paths: routes.map((r) => r.path) });
   return true;
 }
 
