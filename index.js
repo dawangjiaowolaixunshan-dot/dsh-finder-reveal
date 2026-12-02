@@ -495,16 +495,16 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
 
   const picked = await pickTitleModel(llm, provider, model);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15_000);
+  const timeout = setTimeout(() => controller.abort(), 25_000);
   try {
     let raw = "";
+    const chunkTypes = [];
     const stream = llm.stream({
       purpose: "session-title",
       provider: picked.provider,
       model: picked.model,
       sessionId: "dsh-auto-title",
-      reasoningEffort: "low",
-      maxTokens: 64,
+      maxTokens: 512,
       signal: controller.signal,
       messages: [
         {
@@ -515,12 +515,15 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
       ],
     });
     for await (const chunk of stream) {
+      if (chunkTypes.length < 12) {
+        chunkTypes.push(typeof chunk === "string" ? "str" : String(chunk?.type || Object.keys(chunk || {}).join(",")));
+      }
       const piece = extractChunkText(chunk);
       if (piece) raw += piece;
       if (raw.length > 120) break;
     }
     const cleaned = cleanGeneratedTitle(raw);
-    onLog?.("llm title generated", { picked, raw: raw.slice(0, 80), cleaned });
+    onLog?.("llm title generated", { picked, chunkTypes, raw: raw.slice(0, 80), cleaned });
     return cleaned.length >= 3 ? cleaned : fallback;
   } catch (err) {
     onLog?.("llm title failed, using fallback", {
