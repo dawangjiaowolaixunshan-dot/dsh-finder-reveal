@@ -8,6 +8,7 @@ import {
   cleanGeneratedTitle,
   extractSessionDialogSnippet,
   fallbackSummarizeTitle,
+  forwardCompactCommand,
   generateThreadTopicTitle,
   handleOpenRequest,
   handleViewRequest,
@@ -239,4 +240,26 @@ test("extractSessionDialogSnippet parses DSH 0.2 snapshotEvents() and filters sy
   assert.equal(snippet.firstUserIsGreeting, true);
   assert.equal(snippet.userText, "你好");
   assert.equal(snippet.assistantText, "你好，有什么可以帮到你？");
+});
+
+test("forwardCompactCommand bridges /compact to /acompact or /acp", async () => {
+  let calledWith = null;
+  const mockSvc = {
+    get(name) {
+      if (name === "acompact") {
+        return {
+          name: "acompact",
+          handler: async (inv) => {
+            calledWith = inv;
+            return { kind: "success", text: "compacted via acompact" };
+          },
+        };
+      }
+      return null;
+    },
+  };
+  const res = await forwardCompactCommand(mockSvc, { rawInput: "保留配置", sessionId: "s1" });
+  assert.equal(res.kind, "success");
+  assert.equal(calledWith.name, "acompact");
+  assert.equal(calledWith.rawInput, "保留配置");
 });

@@ -516,6 +516,58 @@ function mountFinderRoutes(scope, webServer) {
   return true;
 }
 
+export async function forwardCompactCommand(commandsSvc, invocation) {
+  const rawInput = String(invocation?.rawInput ?? invocation?.input ?? "").trim();
+  const candidates = ["acompact", "acp"];
+
+  const findCommand = (cmdName) => {
+    try {
+      const direct = commandsSvc?.get?.(cmdName);
+      if (direct && typeof direct.handler === "function") return direct;
+    } catch {}
+    try {
+      const list = typeof commandsSvc?.list === "function" ? commandsSvc.list() : [];
+      if (Array.isArray(list)) {
+        const hit = list.find((c) => c && c.name === cmdName && typeof c.handler === "function");
+        if (hit) return hit;
+      }
+    } catch {}
+    return null;
+  };
+
+  for (const targetName of candidates) {
+    const cmd = findCommand(targetName);
+    if (cmd) {
+      return await cmd.handler({
+        ...invocation,
+        name: targetName,
+        rawInput,
+        input: rawInput,
+      });
+    }
+  }
+
+  if (typeof commandsSvc?.execute === "function") {
+    for (const targetName of candidates) {
+      const line = rawInput ? `/${targetName} ${rawInput}` : `/${targetName}`;
+      try {
+        const res = await commandsSvc.execute({
+          ...invocation,
+          name: targetName,
+          line,
+          rawInput,
+        });
+        if (res && res.kind !== "error") return res;
+      } catch {}
+    }
+  }
+
+  return {
+    kind: "error",
+    text: "当前会话未检测到可用的压缩引擎（/acompact 或 /acp），请确认 dsh-agy-link 或 billion-context 已启用。",
+  };
+}
+
 export function apply(ctx, config = {}) {
   if (config?.enabled === false) return;
   writePluginLog("apply started", {
@@ -637,6 +689,34 @@ export function apply(ctx, config = {}) {
         });
       }
     } catch {}
+
+    // Bridge /compact to /acompact (dsh-agy-link) or /acp (billion-context) when native /compact is disabled.
+    const hasNativeCompact = (() => {
+      try {
+        if (commandsSvc.get?.("compact")) return true;
+        const list = typeof commandsSvc.list === "function" ? commandsSvc.list() : [];
+        return Array.isArray(list) && list.some((c) => c?.name === "compact");
+      } catch {
+        return false;
+      }
+    })();
+    if (!hasNativeCompact) {
+      try {
+        const disposeCompact = commandsSvc.register({
+          name: "compact",
+          description: "智能桥接上下文压缩（自动转发至 /acompact 或 /acp）",
+          input: { hint: "[可选保留焦点]" },
+          handler: (invocation) => forwardCompactCommand(commandsSvc, invocation),
+        });
+        writePluginLog("registered /compact bridge command");
+        if (typeof ctx.effect === "function") {
+          ctx.effect(() => () => {
+            if (typeof disposeCompact === "function") disposeCompact();
+            else disposeCompact?.dispose?.();
+          });
+        }
+      } catch {}
+    }
   }
 }
 
