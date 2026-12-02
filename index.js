@@ -445,7 +445,7 @@ async function pickTitleModel(llm, preferredProvider, preferredModel) {
           ? await llm.discoverModels()
           : [];
     const list = Array.isArray(models) ? models : [];
-    const preferIds = ["gemini-4-hydrogen", "gemini-4-neon", "gemini-3.8-flash", "gemini-2.5-flash"];
+    const preferIds = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash"];
     for (const wanted of preferIds) {
       const hit = list.find(
         (m) =>
@@ -479,8 +479,8 @@ function extractChunkText(chunk) {
   return "";
 }
 
-export async function generateThreadTopicTitle({ llm, userText, assistantText, provider, model, onLog } = {}) {
-  const fallback = fallbackSummarizeTitle(userText, assistantText);
+export async function generateThreadTopicTitle({ llm, userText, assistantText, provider, model, onLog, allowFallback = true } = {}) {
+  const fallback = allowFallback ? fallbackSummarizeTitle(userText, assistantText) : "";
   if (!llm || typeof llm.stream !== "function") return fallback;
 
   const prompt = [
@@ -494,47 +494,79 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
   ].join("\n");
 
   const picked = await pickTitleModel(llm, provider, model);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25_000);
-  try {
-    let raw = "";
-    const chunkTypes = [];
-    const stream = llm.stream({
-      purpose: "session-title",
-      provider: picked.provider,
-      model: picked.model,
-      sessionId: "dsh-auto-title",
-      maxTokens: 512,
-      signal: controller.signal,
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: prompt }],
-          source: { kind: "user" },
-        },
-      ],
-    });
-    for await (const chunk of stream) {
-      if (chunkTypes.length < 12) {
-        chunkTypes.push(typeof chunk === "string" ? "str" : String(chunk?.type || Object.keys(chunk || {}).join(",")));
+  const runOnce = async (useChatFallback) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25_000);
+    try {
+      let raw = "";
+      const chunkTypes = [];
+      let finishReason = null;
+      const userMsg = {
+        id: `title-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        role: "user",
+        content: [{ type: "text", text: prompt }],
+        source: { kind: "user" },
+        createdAt: Date.now(),
+      };
+      const streamOpts = useChatFallback
+        ? {
+            provider: picked.provider,
+            model: picked.model,
+            sessionId: "dsh-auto-title",
+            system: "你是线程标题提炼助手。只输出一个6到16字的简体中文核心主题标题，绝不照抄用户原话或文件路径，不加引号、序号、前缀或末尾标点。",
+            temperature: 0.3,
+            signal: controller.signal,
+            messages: [userMsg],
+          }
+        : {
+            purpose: "session-title",
+            provider: picked.provider,
+            model: picked.model,
+            sessionId: "dsh-auto-title",
+            system: "你是线程标题提炼助手。只输出一个6到16字的简体中文核心主题标题，绝不照抄用户原话或文件路径，不加引号、序号、前缀或末尾标点。",
+            maxTokens: 512,
+            signal: controller.signal,
+            messages: [userMsg],
+          };
+      const stream = llm.stream(streamOpts);
+      for await (const chunk of stream) {
+        if (chunkTypes.length < 12) {
+          chunkTypes.push(typeof chunk === "string" ? "str" : String(chunk?.type || Object.keys(chunk || {}).join(",")));
+        }
+        if (chunk && typeof chunk === "object" && chunk.type === "finish") {
+          finishReason = chunk.reason ?? null;
+        }
+        const piece = extractChunkText(chunk);
+        if (piece) raw += piece;
+        if (raw.length > 120) break;
       }
-      const piece = extractChunkText(chunk);
-      if (piece) raw += piece;
-      if (raw.length > 120) break;
+      const cleaned = cleanGeneratedTitle(raw);
+      onLog?.("llm title attempt", {
+        mode: useChatFallback ? "chat-fallback" : "session-title",
+        picked,
+        chunkTypes,
+        finishReason,
+        raw: raw.slice(0, 80),
+        cleaned,
+      });
+      return cleaned;
+    } catch (err) {
+      onLog?.("llm title attempt threw", {
+        mode: useChatFallback ? "chat-fallback" : "session-title",
+        picked,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return "";
+    } finally {
+      clearTimeout(timeout);
     }
-    const cleaned = cleanGeneratedTitle(raw);
-    onLog?.("llm title generated", { picked, chunkTypes, raw: raw.slice(0, 80), cleaned });
-    return cleaned.length >= 3 ? cleaned : fallback;
-  } catch (err) {
-    onLog?.("llm title failed, using fallback", {
-      picked,
-      error: err instanceof Error ? err.message : String(err),
-      fallback,
-    });
-    return fallback;
-  } finally {
-    clearTimeout(timeout);
-  }
+  };
+
+  const first = await runOnce(false);
+  if (first.length >= 3) return first;
+  const second = await runOnce(true);
+  if (second.length >= 3) return second;
+  return fallback;
 }
 
 function mountFinderRoutes(scope, webServer) {
