@@ -203,7 +203,10 @@ test("cleanGeneratedTitle and fallbackSummarizeTitle distill core topic without 
 test("generateThreadTopicTitle uses lightweight LLM stream and falls back safely", async () => {
   const llm = {
     async *stream(opts) {
-      assert.equal(opts.purpose, "session-title");
+      assert.equal(opts.purpose, undefined);
+      assert.equal(opts.reasoningEffort, "low");
+      assert.match(opts.sessionId, /^dsh-title-/);
+      yield { type: "reasoning-delta", text: "思考过程不应混入标题" };
       yield { delta: "“DSH 双端自动起标题”" };
     },
   };

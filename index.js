@@ -469,7 +469,16 @@ async function pickTitleModel(llm, preferredProvider, preferredModel) {
 function extractChunkText(chunk) {
   if (typeof chunk === "string") return chunk;
   if (!chunk || typeof chunk !== "object") return "";
-  if (chunk.type === "thinking" || chunk.type === "thinking_delta" || chunk.type === "reasoning_delta") return "";
+  if (
+    chunk.type === "thinking" ||
+    chunk.type === "thinking_delta" ||
+    chunk.type === "thinking-delta" ||
+    chunk.type === "reasoning" ||
+    chunk.type === "reasoning_delta" ||
+    chunk.type === "reasoning-delta"
+  ) {
+    return "";
+  }
   if (typeof chunk.text === "string") return chunk.text;
   if (typeof chunk.delta === "string") return chunk.delta;
   if (typeof chunk.textDelta === "string") return chunk.textDelta;
@@ -494,40 +503,33 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
   ].join("\n");
 
   const picked = await pickTitleModel(llm, provider, model);
-  const runOnce = async (useChatFallback) => {
+  const runOnce = async () => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25_000);
+    const timeout = setTimeout(() => controller.abort(), 30_000);
     try {
       let raw = "";
       const chunkTypes = [];
       let finishReason = null;
+      const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const userMsg = {
-        id: `title-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: `title-${nonce}`,
         role: "user",
         content: [{ type: "text", text: prompt }],
         source: { kind: "user" },
         createdAt: Date.now(),
       };
-      const streamOpts = useChatFallback
-        ? {
-            provider: picked.provider,
-            model: picked.model,
-            sessionId: "dsh-auto-title",
-            system: "你是线程标题提炼助手。只输出一个6到16字的简体中文核心主题标题，绝不照抄用户原话或文件路径，不加引号、序号、前缀或末尾标点。",
-            temperature: 0.3,
-            signal: controller.signal,
-            messages: [userMsg],
-          }
-        : {
-            purpose: "session-title",
-            provider: picked.provider,
-            model: picked.model,
-            sessionId: "dsh-auto-title",
-            system: "你是线程标题提炼助手。只输出一个6到16字的简体中文核心主题标题，绝不照抄用户原话或文件路径，不加引号、序号、前缀或末尾标点。",
-            maxTokens: 512,
-            signal: controller.signal,
-            messages: [userMsg],
-          };
+      // 直接走标准 chat 通道（不带 purpose: "session-title"，避免触发 antigravity 的 AUX_DISABLED），
+      // 并且每次使用独立一次性 sessionId，避免多轮复用的旧上下文拖慢或卡死。
+      const streamOpts = {
+        provider: picked.provider,
+        model: picked.model,
+        sessionId: `dsh-title-${nonce}`,
+        reasoningEffort: "low",
+        system: "你是线程标题提炼助手。只输出一行6到16字的简体中文核心主题标题，绝不照抄用户原话或文件路径，不加引号、序号、前缀或末尾标点。",
+        temperature: 0.3,
+        signal: controller.signal,
+        messages: [userMsg],
+      };
       const stream = llm.stream(streamOpts);
       for await (const chunk of stream) {
         if (chunkTypes.length < 12) {
@@ -542,7 +544,7 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
       }
       const cleaned = cleanGeneratedTitle(raw);
       onLog?.("llm title attempt", {
-        mode: useChatFallback ? "chat-fallback" : "session-title",
+        mode: "chat-direct",
         picked,
         chunkTypes,
         finishReason,
@@ -552,7 +554,7 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
       return cleaned;
     } catch (err) {
       onLog?.("llm title attempt threw", {
-        mode: useChatFallback ? "chat-fallback" : "session-title",
+        mode: "chat-direct",
         picked,
         error: err instanceof Error ? err.message : String(err),
       });
@@ -562,10 +564,8 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
     }
   };
 
-  const first = await runOnce(false);
-  if (first.length >= 3) return first;
-  const second = await runOnce(true);
-  if (second.length >= 3) return second;
+  const title = await runOnce();
+  if (title.length >= 3) return title;
   return fallback;
 }
 
