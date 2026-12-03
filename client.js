@@ -1385,7 +1385,11 @@ table[data-dfr-table="1"] code {
         return null;
       }
 
-      const SafeQuickCompactDock = function SafeQuickCompactDock() {
+      const SafeQuickCompactDock = function SafeQuickCompactDock(props) {
+        const dockSid = props?.sessionId || props?.session?.id || "";
+        if (typeof dockSid === "string" && dockSid.trim()) {
+          latestDockSessionId = dockSid.trim();
+        }
         const [autoCompact, setAutoCompact] = useState(() => {
           try {
             return localStorage.getItem(AUTO_COMPACT_KEY) !== "0";
@@ -1706,7 +1710,39 @@ table[data-dfr-table="1"] code {
       );
     }
 
+    let runtimeCtx = null;
+    let runtimeBetterSidebar = null;
+    let latestDockSessionId = "";
+
+    function readSessionIdFromSidebarRight(ctxObj) {
+      try {
+        const sr = ctxObj?.sidebarRight ?? ctxObj?.get?.("sidebarRight");
+        const mounted = sr?.mounted;
+        if (!mounted) return "";
+        if (typeof mounted === "string") return mounted.trim();
+        if (typeof mounted.getSnapshot === "function") {
+          const snap = mounted.getSnapshot();
+          if (typeof snap === "string" && snap.trim()) return snap.trim();
+          if (typeof snap?.sessionId === "string" && snap.sessionId.trim()) return snap.sessionId.trim();
+          if (typeof snap?.id === "string" && snap.id.trim()) return snap.id.trim();
+        }
+        if (typeof mounted.sessionId === "string" && mounted.sessionId.trim()) return mounted.sessionId.trim();
+      } catch {}
+      return "";
+    }
+
     function detectCurrentPageSessionId() {
+      // 1. Official betterSidebar active session snapshot (authoritative in DSH desktop)
+      try {
+        const bsSid = runtimeBetterSidebar?.getSnapshot?.()?.sessionId;
+        if (typeof bsSid === "string" && bsSid.trim()) return bsSid.trim();
+      } catch {}
+      // 2. Official DSH sidebarRight.mounted active seat session
+      const srSid = readSessionIdFromSidebarRight(runtimeCtx);
+      if (srSid) return srSid;
+      // 3. Session id received from conversation.input.right slot props
+      if (latestDockSessionId) return latestDockSessionId;
+      // 4. URL / DOM fallbacks
       if (typeof window === "undefined") return "";
       try {
         const href = `${window.location.pathname || ""} ${window.location.search || ""} ${window.location.hash || ""}`;
@@ -1761,10 +1797,21 @@ table[data-dfr-table="1"] code {
             });
           };
           syncFromUrl();
+          let offBs = null;
+          try {
+            if (typeof runtimeBetterSidebar?.subscribeSnapshot === "function") {
+              offBs = runtimeBetterSidebar.subscribeSnapshot(() => syncFromUrl());
+            }
+          } catch {}
           window.addEventListener("popstate", syncFromUrl);
           window.addEventListener("hashchange", syncFromUrl);
           const urlPoll = setInterval(syncFromUrl, 800);
           return () => {
+            if (typeof offBs === "function") {
+              try {
+                offBs();
+              } catch {}
+            }
             window.removeEventListener("popstate", syncFromUrl);
             window.removeEventListener("hashchange", syncFromUrl);
             clearInterval(urlPoll);
@@ -2480,14 +2527,26 @@ table[data-dfr-table="1"] code {
       document.body.appendChild(drawer);
 
       connectStream();
-      const tickTimer = setInterval(() => {
+      const syncActiveSession = () => {
         const curPageSid = detectCurrentPageSessionId();
         if (curPageSid && curPageSid !== pageSid) {
           pageSid = curPageSid;
           selectedSid = curPageSid;
           connectStream();
-          return;
+          return true;
         }
+        return false;
+      };
+      let offBsSub = null;
+      try {
+        if (typeof runtimeBetterSidebar?.subscribeSnapshot === "function") {
+          offBsSub = runtimeBetterSidebar.subscribeSnapshot(() => {
+            syncActiveSession();
+          });
+        }
+      } catch {}
+      const tickTimer = setInterval(() => {
+        if (syncActiveSession()) return;
         const st = latestData?.current?.status;
         if (st === "running" || st === "streaming") {
           renderLatest();
@@ -2496,6 +2555,11 @@ table[data-dfr-table="1"] code {
 
       activeDrawerCleanup = () => {
         clearInterval(tickTimer);
+        if (typeof offBsSub === "function") {
+          try {
+            offBsSub();
+          } catch {}
+        }
         if (es) {
           try {
             es.close();
@@ -2830,10 +2894,13 @@ table[data-dfr-table="1"] code {
         }
 
         // Register a native DSH Live Monitor tab in dsh-better-sidebar (optional — safe no-op if absent).
+        runtimeCtx = ctx;
         let disposeRadarSidebarTab = null;
         try {
           const mountRadarTab = (bs) => {
-            if (!bs || typeof bs.registerTab !== "function" || disposeRadarSidebarTab) return;
+            if (!bs || typeof bs.registerTab !== "function") return;
+            runtimeBetterSidebar = bs;
+            if (disposeRadarSidebarTab) return;
             const React = resolveReact();
             const LivePanel = createDshLiveMonitorComponent();
             if (!React || typeof React.createElement !== "function" || !LivePanel) return;
@@ -2973,6 +3040,43 @@ table[data-dfr-table="1"] code {
         };
         window.addEventListener("error", onWindowError);
         window.addEventListener("unhandledrejection", onUnhandledRejection);
+        const origConsoleError = typeof console !== "undefined" && typeof console.error === "function" ? console.error : null;
+        let wrappedConsoleError = null;
+        if (origConsoleError) {
+          wrappedConsoleError = function (...args) {
+            try {
+              const textParts = [];
+              let errObj = null;
+              for (const arg of args) {
+                if (arg instanceof Error) {
+                  if (!errObj) errObj = arg;
+                  textParts.push(`${arg.name}: ${arg.message}`);
+                } else if (typeof arg === "string") {
+                  textParts.push(arg);
+                } else if (arg && typeof arg === "object" && typeof arg.message === "string") {
+                  if (!errObj) errObj = arg;
+                  textParts.push(arg.message);
+                }
+              }
+              const joined = textParts.join(" ").slice(0, 400);
+              const isSlotCrash = /slot entry crashed in/i.test(joined);
+              if (isSlotCrash || errObj) {
+                const stackStr = String(errObj?.stack || "").slice(0, 1400);
+                recordClientError(isSlotCrash ? "slot-crash" : "console-error", joined || errObj?.message, stackStr);
+                if (isSlotCrash) {
+                  postComposerBlackbox("slot-crash-trace", inspectComposerHealth(document), {
+                    summary: joined,
+                    errorName: errObj?.name || null,
+                    errorMessage: errObj?.message || null,
+                    errorStack: stackStr || null,
+                  });
+                }
+              }
+            } catch {}
+            return origConsoleError.apply(this, args);
+          };
+          console.error = wrappedConsoleError;
+        }
         const tableObserver = typeof MutationObserver !== "undefined"
           ? new MutationObserver((mutations) => {
               let needTables = false;
@@ -3015,6 +3119,9 @@ table[data-dfr-table="1"] code {
           clearInterval(healInterval);
           window.removeEventListener("error", onWindowError);
           window.removeEventListener("unhandledrejection", onUnhandledRejection);
+          if (origConsoleError && console.error === wrappedConsoleError) {
+            console.error = origConsoleError;
+          }
           if (tableObserver) tableObserver.disconnect();
           try {
             if (typeof disposeDockSlot === "function") disposeDockSlot();
