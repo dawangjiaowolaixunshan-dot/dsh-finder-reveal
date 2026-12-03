@@ -346,51 +346,288 @@ table[data-dfr-table="1"] code {
   position: fixed;
   top: 0;
   right: 0;
-  width: min(460px, 92vw);
+  width: min(420px, 92vw);
   height: 100vh;
   z-index: 2147483644;
   display: flex;
   flex-direction: column;
-  background: var(--bg-surface, var(--surface, #16181d));
-  color: var(--text-primary, #f3f4f6);
-  border-left: 1px solid rgba(127, 127, 127, 0.28);
-  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.34);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1, #ffffff));
+  color: var(--dsw-alias-label-primary, var(--text-primary, #1f2328));
+  border-left: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  box-shadow: var(--dsw-elevation-panel, -8px 0 28px rgba(0, 0, 0, 0.14));
+  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
 }
-#${RADAR_DRAWER_ID} .dfr-radar-head {
+#${RADAR_DRAWER_ID} .dfr-drawer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid rgba(127, 127, 127, 0.22);
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.14));
   font-size: 13px;
   font-weight: 600;
+  color: var(--dsw-alias-label-primary, inherit);
 }
-#${RADAR_DRAWER_ID} .dfr-radar-actions {
+#${RADAR_DRAWER_ID} .dfr-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.dfr-live-root {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, var(--text-primary, inherit));
+  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.dfr-live-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.06)));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.18));
+}
+.dfr-live-row {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.dfr-live-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary, inherit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dfr-live-sub {
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.8));
+}
+.dfr-live-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  appearance: none;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.22));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base, transparent));
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  cursor: pointer;
+  outline: none;
+}
+.dfr-live-select:focus {
+  border-color: var(--dsw-alias-brand-primary, #4d6bfe);
+}
+.dfr-live-icon-btn {
+  flex: none;
+  appearance: none;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.22));
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.dfr-live-icon-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.dfr-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.08));
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dfr-live-badge--active {
+  color: var(--dsw-alias-brand-primary, #4d6bfe);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 35%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 10%, transparent);
+}
+.dfr-live-badge--error {
+  color: var(--dsw-alias-state-error-primary, #dc2626);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 35%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #dc2626) 10%, transparent);
+}
+.dfr-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--dsw-alias-label-tertiary, #9ca3af);
+}
+.dfr-live-dot--active {
+  background: var(--dsw-alias-brand-primary, #4d6bfe);
+  animation: dfrPulse 1.4s ease-in-out infinite;
+}
+.dfr-live-dot--done {
+  background: var(--dsw-alias-state-success-primary, #16a34a);
+}
+.dfr-live-dot--error {
+  background: var(--dsw-alias-state-error-primary, #dc2626);
+}
+.dfr-live-dot--warn {
+  background: var(--dsw-alias-state-warn-primary, #d97706);
+}
+@keyframes dfrPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.82); }
+}
+.dfr-live-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
-#${RADAR_DRAWER_ID} .dfr-radar-btn {
-  appearance: none;
-  border: 1px solid rgba(127, 127, 127, 0.32);
-  background: transparent;
-  color: inherit;
-  border-radius: 6px;
-  padding: 3px 9px;
+.dfr-live-metric {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.06));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.12));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dfr-live-metric-val {
+  font-size: 14px;
+  font-weight: 600;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.dfr-live-metric-label {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.8));
+}
+.dfr-live-stream-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.06));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.12));
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.dfr-live-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dfr-live-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.18));
+}
+.dfr-live-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--dsw-alias-brand-primary, #4d6bfe);
+  transition: width 0.25s ease;
+}
+.dfr-live-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.dfr-live-todo {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
   font-size: 12px;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.dfr-live-todo--done {
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.78));
+  text-decoration: line-through;
+}
+.dfr-live-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.04));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.1));
+  min-width: 0;
+}
+.dfr-live-step-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--dsw-alias-bg-layer-3, rgba(127, 127, 127, 0.12));
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dfr-live-step-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--dsw-alias-label-primary, inherit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dfr-live-step-time {
+  flex: none;
+  font-size: 11px;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.75));
+}
+.dfr-live-step-link {
+  flex: none;
+  appearance: none;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(127, 127, 127, 0.2));
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-size: 10.5px;
   cursor: pointer;
 }
-#${RADAR_DRAWER_ID} .dfr-radar-btn:hover {
-  background: rgba(127, 127, 127, 0.16);
+.dfr-live-step-link:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.14));
+  color: var(--dsw-alias-label-primary, inherit);
 }
-#${RADAR_DRAWER_ID} iframe {
-  flex: 1 1 auto;
-  width: 100%;
-  border: 0;
-  display: block;
-  background: transparent;
+.dfr-live-empty {
+  padding: 20px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.8));
 }
 `;
 
@@ -1137,10 +1374,10 @@ table[data-dfr-table="1"] code {
                 key: "radar",
                 type: "button",
                 className: "dfr-pill",
-                title: "一键呼出/收起任务进度板（实时施工直播）",
+                title: "一键呼出/收起 DSH 实时施工进度面板",
                 onClick: () => toggleTaskRadarDrawer(),
               },
-              "📡 直播",
+              "实时进度",
             ),
             h(
               "button",
@@ -1158,8 +1395,475 @@ table[data-dfr-table="1"] code {
       };
     }
 
+    let activeDrawerCleanup = null;
+
+    function formatDurationShort(ms) {
+      const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+      if (totalSec < 60) return `${totalSec}s`;
+      const m = Math.floor(totalSec / 60);
+      const s = totalSec % 60;
+      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+
+    function formatStepMs(ms) {
+      if (!ms || ms < 0) return "";
+      if (ms < 1000) return `${ms}ms`;
+      if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+      return formatDurationShort(ms);
+    }
+
+    function renderLivePulseIcon(h) {
+      return h(
+        "svg",
+        {
+          width: 14,
+          height: 14,
+          viewBox: "0 0 16 16",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: 1.5,
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+          style: { display: "block" },
+        },
+        h("polyline", { points: "1.5 8.5 4.5 8.5 6.2 3.5 9.5 12.5 11.4 8.5 14.5 8.5" }),
+      );
+    }
+
+    function createDshLiveMonitorComponent() {
+      const React = resolveReact();
+      if (!React || typeof React.createElement !== "function") return null;
+      const { useState, useEffect, useRef, useCallback } = React;
+      const h = React.createElement;
+
+      return function DshLiveMonitorPanel(props) {
+        const boundSessionId = props?.scope?.sessionId || props?.sessionId || "";
+        const visible = props?.visible !== false;
+        const [selectedSessionId, setSelectedSessionId] = useState(boundSessionId);
+        const [payload, setPayload] = useState(null);
+        const [nowTs, setNowTs] = useState(() => Date.now());
+        const [connState, setConnState] = useState("connecting");
+        const esRef = useRef(null);
+
+        useEffect(() => {
+          if (boundSessionId) setSelectedSessionId(boundSessionId);
+        }, [boundSessionId]);
+
+        const effectiveSessionId = selectedSessionId || boundSessionId || "";
+
+        const fetchOnce = useCallback(async () => {
+          try {
+            const q = effectiveSessionId ? `?sessionId=${encodeURIComponent(effectiveSessionId)}` : "";
+            const res = await fetch(`${getApiOrigin()}/plugins/finder-reveal/live${q}`, { cache: "no-store" });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data && data.ok) {
+              setPayload(data);
+              setConnState("live");
+            }
+          } catch {
+            setConnState("offline");
+          }
+        }, [effectiveSessionId]);
+
+        useEffect(() => {
+          if (!visible) return undefined;
+          let closed = false;
+          void fetchOnce();
+
+          const q = effectiveSessionId ? `?sessionId=${encodeURIComponent(effectiveSessionId)}` : "";
+          const streamUrl = `${getApiOrigin()}/plugins/finder-reveal/live/stream${q}`;
+          let es = null;
+          try {
+            es = new EventSource(streamUrl);
+            esRef.current = es;
+            es.addEventListener("snapshot", (ev) => {
+              if (closed) return;
+              try {
+                const parsed = JSON.parse(ev.data);
+                if (parsed && parsed.ok) {
+                  setPayload(parsed);
+                  setConnState("live");
+                }
+              } catch {}
+            });
+            es.onerror = () => {
+              if (!closed) setConnState("reconnecting");
+            };
+          } catch {
+            setConnState("offline");
+          }
+
+          return () => {
+            closed = true;
+            if (es) {
+              try {
+                es.close();
+              } catch {}
+            }
+            esRef.current = null;
+          };
+        }, [visible, effectiveSessionId, fetchOnce]);
+
+        const current = payload?.current || null;
+        const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
+        const isActive = current?.status === "running" || current?.status === "streaming";
+        const isError = current?.status === "error";
+
+        useEffect(() => {
+          if (!visible || !isActive) return undefined;
+          const timer = setInterval(() => setNowTs(Date.now()), 1000);
+          return () => clearInterval(timer);
+        }, [visible, isActive]);
+
+        const elapsedMs =
+          isActive && current?.turnStartedAt
+            ? Math.max(0, nowTs - current.turnStartedAt)
+            : current?.lastEventAt && current?.turnStartedAt && current.lastEventAt >= current.turnStartedAt
+              ? current.lastEventAt - current.turnStartedAt
+              : 0;
+
+        const todos = Array.isArray(current?.todos) ? current.todos : [];
+        const doneTodos = todos.filter((t) => t.status === "done").length;
+        const todoPct = todos.length > 0 ? Math.round((doneTodos / todos.length) * 100) : 0;
+        const subagents = Array.isArray(current?.subagents) ? current.subagents : [];
+        const steps = Array.isArray(current?.steps) ? current.steps : [];
+
+        const dotClass = isActive
+          ? "dfr-live-dot dfr-live-dot--active"
+          : isError
+            ? "dfr-live-dot dfr-live-dot--error"
+            : "dfr-live-dot";
+        const badgeClass = isActive
+          ? "dfr-live-badge dfr-live-badge--active"
+          : isError
+            ? "dfr-live-badge dfr-live-badge--error"
+            : "dfr-live-badge";
+
+        return h(
+          "div",
+          { className: "dfr-live-root" },
+          // Card 1: Session header & live status
+          h(
+            "div",
+            { className: "dfr-live-card" },
+            h(
+              "div",
+              { className: "dfr-live-row" },
+              sessions.length > 1
+                ? h(
+                    "select",
+                    {
+                      className: "dfr-live-select",
+                      value: current?.sessionId || effectiveSessionId,
+                      onChange: (e) => setSelectedSessionId(e.target.value),
+                      title: "切换查看本机其他活跃 DSH 会话",
+                    },
+                    sessions.map((s) =>
+                      h(
+                        "option",
+                        { key: s.sessionId, value: s.sessionId },
+                        `${s.status === "running" || s.status === "streaming" ? "● " : ""}${s.title}`,
+                      ),
+                    ),
+                  )
+                : h("div", { className: "dfr-live-title" }, current?.title || "等待当前 DSH 会话活动"),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "dfr-live-icon-btn",
+                  onClick: () => void fetchOnce(),
+                  title: "立即同步最新状态",
+                },
+                "刷新",
+              ),
+            ),
+            h(
+              "div",
+              { className: "dfr-live-row" },
+              h(
+                "span",
+                { className: badgeClass },
+                h("span", { className: dotClass }),
+                h("span", null, current?.phaseLabel || (connState === "offline" ? "未连接" : "空闲")),
+              ),
+              h(
+                "span",
+                { className: "dfr-live-sub" },
+                elapsedMs > 0 ? `本轮 ${formatDurationShort(elapsedMs)}` : connState === "live" ? "实时同步中" : "连接中…",
+              ),
+            ),
+            current &&
+              h(
+                "div",
+                { className: "dfr-live-metrics" },
+                h(
+                  "div",
+                  { className: "dfr-live-metric" },
+                  h("span", { className: "dfr-live-metric-val" }, String(current.stats?.totalTools ?? 0)),
+                  h("span", { className: "dfr-live-metric-label" }, "工具调用"),
+                ),
+                h(
+                  "div",
+                  { className: "dfr-live-metric" },
+                  h("span", { className: "dfr-live-metric-val" }, String(current.stats?.editedFiles ?? 0)),
+                  h("span", { className: "dfr-live-metric-label" }, "改动文件"),
+                ),
+                h(
+                  "div",
+                  { className: "dfr-live-metric" },
+                  h("span", { className: "dfr-live-metric-val" }, String(subagents.length)),
+                  h("span", { className: "dfr-live-metric-label" }, "子助手"),
+                ),
+              ),
+            isActive &&
+              current?.liveText &&
+              h("div", { className: "dfr-live-stream-box", title: current.liveText }, current.liveText),
+          ),
+
+          // Card 2: Goal & Todos (only shown when present)
+          (current?.goal || todos.length > 0) &&
+            h(
+              "div",
+              { className: "dfr-live-card" },
+              h(
+                "div",
+                { className: "dfr-live-sec-head" },
+                h("span", null, current?.goal ? `目标 · ${current.goal.title}` : "任务清单"),
+                todos.length > 0 && h("span", { className: "dfr-live-sub" }, `${doneTodos}/${todos.length} (${todoPct}%)`),
+              ),
+              todos.length > 0 &&
+                h(
+                  "div",
+                  { className: "dfr-live-bar-track" },
+                  h("div", { className: "dfr-live-bar-fill", style: { width: `${todoPct}%` } }),
+                ),
+              todos.length > 0 &&
+                h(
+                  "div",
+                  { className: "dfr-live-list" },
+                  todos.map((item, idx) => {
+                    const tDot =
+                      item.status === "done"
+                        ? "dfr-live-dot dfr-live-dot--done"
+                        : item.status === "in_progress"
+                          ? "dfr-live-dot dfr-live-dot--active"
+                          : item.status === "failed"
+                            ? "dfr-live-dot dfr-live-dot--error"
+                            : "dfr-live-dot";
+                    return h(
+                      "div",
+                      {
+                        key: `${idx}-${item.title}`,
+                        className: item.status === "done" ? "dfr-live-todo dfr-live-todo--done" : "dfr-live-todo",
+                      },
+                      h("span", { className: tDot, style: { marginTop: "5px" } }),
+                      h("span", null, item.title),
+                    );
+                  }),
+                ),
+            ),
+
+          // Card 3: Subagents (only shown when present)
+          subagents.length > 0 &&
+            h(
+              "div",
+              { className: "dfr-live-card" },
+              h(
+                "div",
+                { className: "dfr-live-sec-head" },
+                h("span", null, "子助手线程"),
+                h(
+                  "span",
+                  { className: "dfr-live-sub" },
+                  `${subagents.filter((s) => s.activity === "running").length} 运行中`,
+                ),
+              ),
+              h(
+                "div",
+                { className: "dfr-live-list" },
+                subagents.map((sub) =>
+                  h(
+                    "div",
+                    {
+                      key: sub.id,
+                      className: "dfr-live-step",
+                      style: { paddingLeft: `${8 + Math.min(3, Math.max(0, (sub.depth || 1) - 1)) * 12}px` },
+                    },
+                    h("span", {
+                      className: sub.activity === "running" ? "dfr-live-dot dfr-live-dot--active" : "dfr-live-dot dfr-live-dot--done",
+                    }),
+                    h("span", { className: "dfr-live-step-detail" }, sub.label),
+                    h("span", { className: "dfr-live-step-time" }, sub.activity === "running" ? "运行中" : "已结束"),
+                  ),
+                ),
+              ),
+            ),
+
+          // Card 4: Live execution timeline
+          h(
+            "div",
+            { className: "dfr-live-card" },
+            h(
+              "div",
+              { className: "dfr-live-sec-head" },
+              h("span", null, "执行时间轴"),
+              h("span", { className: "dfr-live-sub" }, steps.length > 0 ? `最近 ${steps.length} 步` : "暂无工具记录"),
+            ),
+            steps.length === 0
+              ? h("div", { className: "dfr-live-empty" }, "当前会话开始调用读写文件或执行命令后，这里会实时同步每一步进度。")
+              : h(
+                  "div",
+                  { className: "dfr-live-list" },
+                  steps.map((step) => {
+                    const sDot =
+                      step.status === "running"
+                        ? "dfr-live-dot dfr-live-dot--active"
+                        : step.status === "error"
+                          ? "dfr-live-dot dfr-live-dot--error"
+                          : "dfr-live-dot dfr-live-dot--done";
+                    return h(
+                      "div",
+                      { key: step.callId, className: "dfr-live-step", title: `${step.actionLabel}: ${step.detail}` },
+                      h("span", { className: sDot }),
+                      h("span", { className: "dfr-live-step-tag" }, step.actionLabel),
+                      h("span", { className: "dfr-live-step-detail" }, step.detail),
+                      step.durationMs > 0 && h("span", { className: "dfr-live-step-time" }, formatStepMs(step.durationMs)),
+                      step.filePath &&
+                        h(
+                          "button",
+                          {
+                            type: "button",
+                            className: "dfr-live-step-link",
+                            title: `在访达中定位：${step.filePath}`,
+                            onClick: () => void openPath(step.filePath, true),
+                          },
+                          "定位",
+                        ),
+                    );
+                  }),
+                ),
+          ),
+        );
+      };
+    }
+
     function dismissTaskRadarDrawer() {
+      if (typeof activeDrawerCleanup === "function") {
+        try {
+          activeDrawerCleanup();
+        } catch {}
+        activeDrawerCleanup = null;
+      }
       document.getElementById(RADAR_DRAWER_ID)?.remove();
+    }
+
+    function renderLiveDrawerDom(container, data) {
+      container.textContent = "";
+      const root = document.createElement("div");
+      root.className = "dfr-live-root";
+      const current = data?.current || null;
+      const isActive = current?.status === "running" || current?.status === "streaming";
+      const isError = current?.status === "error";
+
+      const headCard = document.createElement("div");
+      headCard.className = "dfr-live-card";
+      const row1 = document.createElement("div");
+      row1.className = "dfr-live-row";
+      const title = document.createElement("div");
+      title.className = "dfr-live-title";
+      title.textContent = current?.title || "等待当前 DSH 会话活动";
+      row1.appendChild(title);
+      headCard.appendChild(row1);
+
+      const row2 = document.createElement("div");
+      row2.className = "dfr-live-row";
+      const badge = document.createElement("span");
+      badge.className = isActive ? "dfr-live-badge dfr-live-badge--active" : isError ? "dfr-live-badge dfr-live-badge--error" : "dfr-live-badge";
+      const dot = document.createElement("span");
+      dot.className = isActive ? "dfr-live-dot dfr-live-dot--active" : isError ? "dfr-live-dot dfr-live-dot--error" : "dfr-live-dot";
+      const lbl = document.createElement("span");
+      lbl.textContent = current?.phaseLabel || "空闲";
+      badge.appendChild(dot);
+      badge.appendChild(lbl);
+      row2.appendChild(badge);
+      headCard.appendChild(row2);
+
+      if (current?.stats) {
+        const metrics = document.createElement("div");
+        metrics.className = "dfr-live-metrics";
+        for (const [val, nameText] of [
+          [current.stats.totalTools ?? 0, "工具调用"],
+          [current.stats.editedFiles ?? 0, "改动文件"],
+          [(current.subagents || []).length, "子助手"],
+        ]) {
+          const m = document.createElement("div");
+          m.className = "dfr-live-metric";
+          const v = document.createElement("span");
+          v.className = "dfr-live-metric-val";
+          v.textContent = String(val);
+          const l = document.createElement("span");
+          l.className = "dfr-live-metric-label";
+          l.textContent = nameText;
+          m.appendChild(v);
+          m.appendChild(l);
+          metrics.appendChild(m);
+        }
+        headCard.appendChild(metrics);
+      }
+      root.appendChild(headCard);
+
+      const stepsCard = document.createElement("div");
+      stepsCard.className = "dfr-live-card";
+      const secHead = document.createElement("div");
+      secHead.className = "dfr-live-sec-head";
+      secHead.innerHTML = `<span>执行时间轴</span><span class="dfr-live-sub">${(current?.steps || []).length > 0 ? `最近 ${current.steps.length} 步` : "暂无工具记录"}</span>`;
+      stepsCard.appendChild(secHead);
+
+      const list = document.createElement("div");
+      list.className = "dfr-live-list";
+      const steps = Array.isArray(current?.steps) ? current.steps : [];
+      if (steps.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "dfr-live-empty";
+        empty.textContent = "当前会话开始调用读写文件或执行命令后，这里会实时同步每一步进度。";
+        list.appendChild(empty);
+      } else {
+        for (const step of steps) {
+          const item = document.createElement("div");
+          item.className = "dfr-live-step";
+          const sDot = document.createElement("span");
+          sDot.className = step.status === "running" ? "dfr-live-dot dfr-live-dot--active" : step.status === "error" ? "dfr-live-dot dfr-live-dot--error" : "dfr-live-dot dfr-live-dot--done";
+          const tag = document.createElement("span");
+          tag.className = "dfr-live-step-tag";
+          tag.textContent = step.actionLabel;
+          const detail = document.createElement("span");
+          detail.className = "dfr-live-step-detail";
+          detail.textContent = step.detail;
+          item.appendChild(sDot);
+          item.appendChild(tag);
+          item.appendChild(detail);
+          if (step.durationMs > 0) {
+            const tm = document.createElement("span");
+            tm.className = "dfr-live-step-time";
+            tm.textContent = formatStepMs(step.durationMs);
+            item.appendChild(tm);
+          }
+          if (step.filePath) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "dfr-live-step-link";
+            btn.textContent = "定位";
+            btn.onclick = () => void openPath(step.filePath, true);
+            item.appendChild(btn);
+          }
+          list.appendChild(item);
+        }
+      }
+      stepsCard.appendChild(list);
+      root.appendChild(stepsCard);
+      container.appendChild(root);
     }
 
     function openTaskRadarDrawer() {
@@ -1167,32 +1871,37 @@ table[data-dfr-table="1"] code {
       const drawer = document.createElement("aside");
       drawer.id = RADAR_DRAWER_ID;
       drawer.setAttribute("role", "complementary");
-      drawer.setAttribute("aria-label", "任务进度板 · 实时施工直播");
+      drawer.setAttribute("aria-label", "DSH 实时进度");
 
       const head = document.createElement("div");
-      head.className = "dfr-radar-head";
+      head.className = "dfr-drawer-head";
       const title = document.createElement("span");
-      title.textContent = "📡 施工直播 · 任务进度板";
+      title.textContent = "DSH 实时进度";
 
       const actions = document.createElement("div");
-      actions.className = "dfr-radar-actions";
+      actions.style.display = "flex";
+      actions.style.gap = "6px";
 
-      const iframe = document.createElement("iframe");
-      const buildUrl = () => `${getApiOrigin()}/plugins/task-radar/view?_t=${Date.now()}`;
-      iframe.src = buildUrl();
-      iframe.title = "任务进度板 · 实时施工直播";
+      const body = document.createElement("div");
+      body.className = "dfr-drawer-body";
+
+      const fetchAndRender = async () => {
+        try {
+          const res = await fetch(`${getApiOrigin()}/plugins/finder-reveal/live`, { cache: "no-store" });
+          const data = await res.json();
+          if (data && data.ok) renderLiveDrawerDom(body, data);
+        } catch {}
+      };
 
       const reloadBtn = document.createElement("button");
       reloadBtn.type = "button";
-      reloadBtn.className = "dfr-radar-btn";
+      reloadBtn.className = "dfr-live-icon-btn";
       reloadBtn.textContent = "刷新";
-      reloadBtn.onclick = () => {
-        iframe.src = buildUrl();
-      };
+      reloadBtn.onclick = () => void fetchAndRender();
 
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
-      closeBtn.className = "dfr-radar-btn";
+      closeBtn.className = "dfr-live-icon-btn";
       closeBtn.textContent = "收起";
       closeBtn.onclick = dismissTaskRadarDrawer;
 
@@ -1201,8 +1910,27 @@ table[data-dfr-table="1"] code {
       head.appendChild(title);
       head.appendChild(actions);
       drawer.appendChild(head);
-      drawer.appendChild(iframe);
+      drawer.appendChild(body);
       document.body.appendChild(drawer);
+
+      void fetchAndRender();
+      let es = null;
+      try {
+        es = new EventSource(`${getApiOrigin()}/plugins/finder-reveal/live/stream`);
+        es.addEventListener("snapshot", (ev) => {
+          try {
+            const parsed = JSON.parse(ev.data);
+            if (parsed && parsed.ok) renderLiveDrawerDom(body, parsed);
+          } catch {}
+        });
+      } catch {}
+      activeDrawerCleanup = () => {
+        if (es) {
+          try {
+            es.close();
+          } catch {}
+        }
+      };
     }
 
     function toggleTaskRadarDrawer() {
@@ -1242,33 +1970,23 @@ table[data-dfr-table="1"] code {
           console.warn("[dsh-finder-reveal] failed to mount input right slot:", err);
         }
 
-        // Register a native sidebar tab in dsh-better-sidebar (optional — safe no-op if absent).
+        // Register a native DSH Live Monitor tab in dsh-better-sidebar (optional — safe no-op if absent).
         let disposeRadarSidebarTab = null;
         try {
           const mountRadarTab = (bs) => {
             if (!bs || typeof bs.registerTab !== "function" || disposeRadarSidebarTab) return;
             const React = resolveReact();
-            if (!React || typeof React.createElement !== "function") return;
+            const LivePanel = createDshLiveMonitorComponent();
+            if (!React || typeof React.createElement !== "function" || !LivePanel) return;
             const h = React.createElement;
             disposeRadarSidebarTab = bs.registerTab({
-              id: "dfr-task-radar",
-              title: "施工直播",
-              description: "实时查看任务进度板、鎏金星盘走时与双池额度账本",
-              icon: () => h("span", { style: { fontSize: "13px", lineHeight: 1 } }, "📡"),
+              id: "dfr-live-monitor",
+              title: "实时进度",
+              description: "实时查看当前 DSH 会话的执行状态、待办进度、子助手与工具时间轴",
+              icon: () => renderLivePulseIcon(h),
               order: 35,
               single: true,
-              component: () =>
-                h("iframe", {
-                  src: `${getApiOrigin()}/plugins/task-radar/view`,
-                  title: "任务进度板 · 实时施工直播",
-                  style: {
-                    width: "100%",
-                    height: "100%",
-                    border: "0",
-                    display: "block",
-                    background: "transparent",
-                  },
-                }),
+              component: LivePanel,
             });
           };
           const directBs = ctx?.betterSidebar ?? ctx?.get?.("betterSidebar");
@@ -1280,7 +1998,7 @@ table[data-dfr-table="1"] code {
             });
           }
         } catch (err) {
-          console.warn("[dsh-finder-reveal] failed to register betterSidebar task-radar tab:", err);
+          console.warn("[dsh-finder-reveal] failed to register betterSidebar live-monitor tab:", err);
         }
 
         const onContextMenu = (e) => {

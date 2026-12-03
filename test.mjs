@@ -5,6 +5,7 @@ import test from "node:test";
 
 import { Readable } from "node:stream";
 import {
+  buildLiveSessionSnapshot,
   cleanGeneratedTitle,
   extractSessionDialogSnippet,
   fallbackSummarizeTitle,
@@ -265,4 +266,77 @@ test("forwardCompactCommand bridges /compact to /acompact or /acp", async () => 
   assert.equal(res.kind, "success");
   assert.equal(calledWith.name, "acompact");
   assert.equal(calledWith.rawInput, "保留配置");
+});
+
+test("buildLiveSessionSnapshot folds DSH events into live timeline, todos, goal, and file stats", () => {
+  const base = 1_700_000_000_000;
+  const events = [
+    { type: "turn/start", seq: 1, time: base, data: {} },
+    {
+      type: "tool/call",
+      seq: 2,
+      time: base + 100,
+      data: {
+        callId: "c1",
+        name: "create_goal",
+        arguments: JSON.stringify({ objective: "重构 DSH 原生实时进度面板" }),
+      },
+    },
+    { type: "tool/result", seq: 3, time: base + 180, data: { callId: "c1" } },
+    {
+      type: "tool/call",
+      seq: 4,
+      time: base + 200,
+      data: {
+        callId: "c2",
+        name: "todo_write",
+        arguments: JSON.stringify({
+          todos: [
+            { content: "后端事件流聚合", status: "completed" },
+            { content: "前端原生主题重写", status: "in_progress" },
+          ],
+        }),
+      },
+    },
+    { type: "tool/result", seq: 5, time: base + 250, data: { callId: "c2" } },
+    {
+      type: "tool/call",
+      seq: 6,
+      time: base + 300,
+      data: {
+        callId: "c3",
+        name: "edit",
+        arguments: JSON.stringify({ file_path: "/Users/demo/project/client.js" }),
+      },
+    },
+  ];
+
+  const liveSnap = buildLiveSessionSnapshot("sess-abc", events, { title: "插件重构" });
+  assert.equal(liveSnap.status, "running");
+  assert.equal(liveSnap.phaseLabel, "正在改代码");
+  assert.equal(liveSnap.goal?.title, "重构 DSH 原生实时进度面板");
+  assert.equal(liveSnap.todos.length, 2);
+  assert.equal(liveSnap.todos[0].status, "done");
+  assert.equal(liveSnap.todos[1].status, "in_progress");
+  assert.equal(liveSnap.stats.totalTools, 3);
+  assert.equal(liveSnap.stats.runningTools, 1);
+  assert.equal(liveSnap.stats.editedFiles, 1);
+  assert.equal(liveSnap.steps[0].callId, "c3");
+  assert.equal(liveSnap.steps[0].filePath, "/Users/demo/project/client.js");
+  assert.equal(liveSnap.steps[0].status, "running");
+
+  const settledSnap = buildLiveSessionSnapshot(
+    "sess-abc",
+    [
+      ...events,
+      { type: "tool/result", seq: 7, time: base + 900, data: { callId: "c3", isError: true } },
+      { type: "turn/end", seq: 8, time: base + 1000, data: { reason: { kind: "completed" } } },
+    ],
+    { title: "插件重构" },
+  );
+  assert.equal(settledSnap.status, "idle");
+  assert.equal(settledSnap.stats.runningTools, 0);
+  assert.equal(settledSnap.stats.failedTools, 1);
+  assert.equal(settledSnap.steps[0].status, "error");
+  assert.equal(settledSnap.steps[0].durationMs, 600);
 });

@@ -569,7 +569,597 @@ export async function generateThreadTopicTitle({ llm, userText, assistantText, p
   return fallback;
 }
 
-function mountFinderRoutes(scope, webServer) {
+const LIVE_ACTION_META = {
+  read: { category: "read", label: "读文件" },
+  read_file: { category: "read", label: "读文件" },
+  read_image: { category: "read", label: "看图片" },
+  grep: { category: "search", label: "搜代码" },
+  glob: { category: "search", label: "找文件" },
+  write: { category: "write", label: "写文件" },
+  write_file: { category: "write", label: "写文件" },
+  edit: { category: "edit", label: "改代码" },
+  edit_file: { category: "edit", label: "改代码" },
+  apply_patch: { category: "edit", label: "打补丁" },
+  bash: { category: "commands", label: "跑命令" },
+  pwsh: { category: "commands", label: "跑命令" },
+  exec_command: { category: "commands", label: "跑命令" },
+  run_command: { category: "commands", label: "跑命令" },
+  write_stdin: { category: "commands", label: "输终端" },
+  run_code: { category: "code", label: "跑代码" },
+  web_search: { category: "web", label: "搜网页" },
+  search_web: { category: "web", label: "搜网页" },
+  web_fetch: { category: "web", label: "读网页" },
+  subagent: { category: "subagents", label: "派子助手" },
+  subagent_fork: { category: "subagents", label: "分叉子助手" },
+  todo_write: { category: "plan", label: "更新待办" },
+  update_steps: { category: "plan", label: "更新步骤" },
+  create_goal: { category: "plan", label: "设定目标" },
+  update_goal: { category: "plan", label: "更新目标" },
+  get_goal: { category: "plan", label: "查目标" },
+  ask_user_question: { category: "questions", label: "请示用户" },
+  request_user_input: { category: "questions", label: "等待回复" },
+};
+
+const LIVE_DETAIL_KEYS = [
+  "title", "description", "objective", "task", "task_name", "name", "question",
+  "prompt", "message", "command", "CommandLine", "cmd", "queries", "query",
+  "pattern", "url", "uri", "file_path", "Path", "path", "target", "action", "status",
+];
+
+const LIVE_PATH_KEYS = ["file_path", "Path", "path", "target"];
+const LIVE_MAX_STEPS = 48;
+const LIVE_MAX_SESSIONS = 32;
+
+function classifyToolAction(toolName) {
+  const raw = String(toolName || "tool").trim();
+  if (LIVE_ACTION_META[raw]) return LIVE_ACTION_META[raw];
+  if (raw.startsWith("terminal_")) return { category: "commands", label: "终端操作" };
+  if (raw.startsWith("subagent_")) return { category: "subagents", label: "子助手" };
+  if (raw.endsWith("_inspect")) return { category: "search", label: "检索分析" };
+  return { category: "tools", label: raw.length > 14 ? `${raw.slice(0, 14)}…` : raw };
+}
+
+function parseJsonObject(raw) {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function compactOneLine(value, maxLen = 140) {
+  let s = "";
+  if (typeof value === "string") s = value;
+  else if (Array.isArray(value) && value.every((x) => typeof x === "string")) s = value.join(", ");
+  s = s.replace(/\s+/g, " ").trim();
+  if (s.length > maxLen) return `${s.slice(0, maxLen - 1).trimEnd()}…`;
+  return s;
+}
+
+function extractToolDetailAndPath(toolName, argsObj) {
+  if (!argsObj) return { detail: String(toolName || ""), filePath: "" };
+  let detail = "";
+  for (const key of LIVE_DETAIL_KEYS) {
+    if (!(key in argsObj)) continue;
+    const candidate = compactOneLine(argsObj[key], 140);
+    if (candidate) {
+      detail = candidate;
+      break;
+    }
+  }
+  let filePath = "";
+  for (const key of LIVE_PATH_KEYS) {
+    if (typeof argsObj[key] !== "string") continue;
+    const normalized = normalizeLocalPath(argsObj[key]);
+    if (normalized) {
+      filePath = normalized;
+      break;
+    }
+  }
+  return { detail: detail || String(toolName || ""), filePath };
+}
+
+function extractResultCallId(data) {
+  if (!data || typeof data !== "object") return "";
+  const msg = data.message && typeof data.message === "object" ? data.message : null;
+  for (const candidate of [data.callId, msg?.source?.callId, msg?.toolCallId, data.toolCallId]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+  }
+  return "";
+}
+
+function isResultError(data) {
+  if (!data || typeof data !== "object") return false;
+  if (data.isError === true || data.error === true) return true;
+  if (typeof data.error === "string" && data.error.trim()) return true;
+  const msg = data.message && typeof data.message === "object" ? data.message : null;
+  if (msg?.isError === true) return true;
+  if (typeof data.exitCode === "number" && data.exitCode !== 0) return true;
+  return false;
+}
+
+function normalizeTodoStatus(raw) {
+  const s = String(raw || "pending").toLowerCase().trim();
+  if (s === "completed" || s === "done" || s === "finished") return "done";
+  if (s === "in_progress" || s === "running" || s === "active") return "in_progress";
+  if (s === "failed" || s === "error") return "failed";
+  if (s === "skipped" || s === "cancelled" || s === "canceled") return "skipped";
+  return "pending";
+}
+
+function extractTodosFromArgs(argsObj) {
+  if (!argsObj) return null;
+  const rawList = Array.isArray(argsObj.todos)
+    ? argsObj.todos
+    : Array.isArray(argsObj.steps)
+      ? argsObj.steps
+      : Array.isArray(argsObj.items)
+        ? argsObj.items
+        : null;
+  if (!rawList) return null;
+  const out = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== "object") continue;
+    const title = compactOneLine(item.content ?? item.title ?? item.label ?? item.activeForm ?? item.task ?? "", 100);
+    if (!title) continue;
+    out.push({ title, status: normalizeTodoStatus(item.status) });
+  }
+  return out;
+}
+
+/**
+ * Fold a DSH session's event log into a structured live-monitor snapshot.
+ * Pure & deterministic — shared by cold-start replay and unit tests.
+ */
+export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
+  const sid = String(sessionId || "").trim();
+  const list = Array.isArray(events) ? events : [];
+  const slice = list.length > 400 ? list.slice(-400) : list;
+
+  const stepMap = new Map();
+  const steps = [];
+  const editedFiles = new Set();
+  let status = "idle";
+  let turnCount = 0;
+  let turnStartedAt = 0;
+  let lastEventAt = 0;
+  let todos = [];
+  let goal = null;
+  let latestText = "";
+
+  for (const ev of slice) {
+    if (!ev || typeof ev !== "object") continue;
+    const type = String(ev.type || "");
+    const data = ev.data && typeof ev.data === "object" ? ev.data : {};
+    const ts = typeof ev.time === "number" && Number.isFinite(ev.time) ? ev.time : Date.now();
+    if (ts > lastEventAt) lastEventAt = ts;
+
+    if (type === "turn/start") {
+      turnCount += 1;
+      turnStartedAt = ts;
+      status = "running";
+      continue;
+    }
+
+    if (type === "turn/end") {
+      const reasonKind = data.reason?.kind ?? ev.reason?.kind ?? "";
+      status = reasonKind === "error" ? "error" : "idle";
+      continue;
+    }
+
+    if (type === "user/message") {
+      if (!turnStartedAt) turnStartedAt = ts;
+      continue;
+    }
+
+    if (type === "assistant/message") {
+      const msg = data.message && typeof data.message === "object" ? data.message : data;
+      const content = Array.isArray(msg?.content) ? msg.content : [];
+      for (const block of content) {
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+          latestText = compactOneLine(block.text, 160);
+        }
+      }
+      continue;
+    }
+
+    if (type === "tool/call") {
+      const callId = typeof data.callId === "string" && data.callId ? data.callId : `seq-${ev.seq ?? steps.length}`;
+      const toolName = typeof data.name === "string" ? data.name : "tool";
+      const argsObj = parseJsonObject(data.arguments ?? data.args);
+      const action = classifyToolAction(toolName);
+      const { detail, filePath } = extractToolDetailAndPath(toolName, argsObj);
+
+      if (toolName === "todo_write" || toolName === "update_steps") {
+        const parsedTodos = extractTodosFromArgs(argsObj);
+        if (parsedTodos) todos = parsedTodos;
+      } else if (toolName === "create_goal" || toolName === "update_goal") {
+        const title = compactOneLine(argsObj?.objective ?? argsObj?.title ?? argsObj?.goal ?? goal?.title ?? "", 120);
+        const goalStatus = compactOneLine(argsObj?.action ?? argsObj?.status ?? "active", 24);
+        if (title) goal = { title, status: goalStatus };
+      }
+
+      if ((action.category === "edit" || action.category === "write") && filePath) {
+        editedFiles.add(filePath);
+      }
+
+      const record = {
+        callId,
+        toolName,
+        category: action.category,
+        actionLabel: action.label,
+        detail,
+        filePath,
+        status: "running",
+        startedAt: ts,
+        finishedAt: 0,
+        durationMs: 0,
+      };
+      if (!stepMap.has(callId)) {
+        stepMap.set(callId, record);
+        steps.push(record);
+      }
+      continue;
+    }
+
+    if (type === "tool/result") {
+      const callId = extractResultCallId(data);
+      const target = callId ? stepMap.get(callId) : null;
+      if (target) {
+        target.status = isResultError(data) ? "error" : "done";
+        target.finishedAt = ts;
+        target.durationMs = Math.max(0, ts - target.startedAt);
+      }
+      continue;
+    }
+  }
+
+  // If the session is settled (idle/error), no historical call should stay "running".
+  if (status !== "running") {
+    for (const s of steps) {
+      if (s.status === "running") {
+        s.status = "done";
+      }
+    }
+  }
+
+  const runningStep = [...steps].reverse().find((s) => s.status === "running") || null;
+  const recentSteps = steps.slice(-LIVE_MAX_STEPS).reverse();
+  const failedTools = steps.filter((s) => s.status === "error").length;
+  const runningTools = steps.filter((s) => s.status === "running").length;
+
+  let phaseLabel = "空闲";
+  if (status === "error") phaseLabel = "本轮执行出错";
+  else if (runningStep) phaseLabel = `正在${runningStep.actionLabel}`;
+  else if (status === "running") phaseLabel = "正在思考…";
+
+  return {
+    sessionId: sid,
+    title: compactOneLine(meta.title || "", 60) || (sid ? `会话 ${sid.slice(0, 8)}` : "未命名会话"),
+    cwd: typeof meta.cwd === "string" ? meta.cwd : "",
+    status,
+    phaseLabel,
+    turnCount,
+    turnStartedAt,
+    lastEventAt,
+    liveText: latestText,
+    todos,
+    goal,
+    steps: recentSteps,
+    subagents: Array.isArray(meta.subagents) ? meta.subagents : [],
+    stats: {
+      totalTools: steps.length,
+      runningTools,
+      failedTools,
+      editedFiles: editedFiles.size,
+    },
+  };
+}
+
+function createDshLiveMonitor(ctx) {
+  const cache = new Map(); // sessionId -> snapshot
+  const liveStreamState = new Map(); // sessionId -> { active, kind, text, startedAt }
+  const subscribers = new Set(); // Set<{ res, sessionId }>
+  let notifyTimer = null;
+
+  const getSessionTitleAndCwd = (sid, sessionObj) => {
+    const sess = sessionObj || ctx?.get?.("sessions")?.get?.(sid) || ctx?.sessions?.get?.(sid) || null;
+    const title =
+      sess?.displayTitle ||
+      sess?.title ||
+      sess?.header?.title ||
+      cache.get(sid)?.title ||
+      "";
+    const cwd = sess?.header?.cwd || sess?.cwd || cache.get(sid)?.cwd || "";
+    return { sess, title, cwd };
+  };
+
+  const refreshSession = (sid, sessionObj) => {
+    if (!sid) return null;
+    const { sess, title, cwd } = getSessionTitleAndCwd(sid, sessionObj);
+    const events = typeof sess?.snapshotEvents === "function" ? sess.snapshotEvents() : null;
+    let snap = events
+      ? buildLiveSessionSnapshot(sid, events, { title, cwd, subagents: cache.get(sid)?.subagents || [] })
+      : cache.get(sid) || buildLiveSessionSnapshot(sid, [], { title, cwd });
+
+    const stream = liveStreamState.get(sid);
+    if (stream?.active) {
+      snap = {
+        ...snap,
+        status: snap.stats.runningTools > 0 ? "running" : "streaming",
+        phaseLabel:
+          snap.stats.runningTools > 0
+            ? snap.phaseLabel
+            : stream.kind === "reasoning"
+              ? "正在深度思考…"
+              : "正在生成回复…",
+        turnStartedAt: snap.turnStartedAt || stream.startedAt,
+        lastEventAt: Math.max(snap.lastEventAt, stream.updatedAt || Date.now()),
+        liveText: stream.text || snap.liveText,
+      };
+    }
+
+    if (!cache.has(sid) && cache.size >= LIVE_MAX_SESSIONS) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey) cache.delete(oldestKey);
+    }
+    cache.set(sid, snap);
+    return snap;
+  };
+
+  const hydrateSubagents = async (sid) => {
+    const subSvc = ctx?.subagents ?? ctx?.get?.("subagents") ?? null;
+    if (!sid || !subSvc || typeof subSvc.listDescendants !== "function") return [];
+    try {
+      const list = await subSvc.listDescendants(sid);
+      if (!Array.isArray(list)) return [];
+      return list
+        .filter((row) => row && row.kind === "child")
+        .slice(0, 24)
+        .map((row) => ({
+          id: String(row.id || ""),
+          label: compactOneLine(row.label || `子助手 ${String(row.id || "").slice(0, 8)}`, 60),
+          activity: row.activity === "running" ? "running" : "inactive",
+          mode: String(row.mode || "one-shot"),
+          depth: Number(row.depth || 1),
+        }));
+    } catch {
+      return [];
+    }
+  };
+
+  const buildPayload = async (requestedSessionId) => {
+    const reqSid = String(requestedSessionId || "").trim();
+    if (reqSid) refreshSession(reqSid);
+
+    // Also pick up any known live sessions from ctx.sessions if enumerable.
+    try {
+      const sessionsSvc = ctx?.sessions ?? ctx?.get?.("sessions");
+      const all = typeof sessionsSvc?.list === "function" ? sessionsSvc.list() : null;
+      if (Array.isArray(all)) {
+        for (const s of all.slice(0, 20)) {
+          const sid = String(s?.id || s?.sessionId || "");
+          if (sid && !cache.has(sid)) refreshSession(sid, s);
+        }
+      }
+    } catch {}
+
+    const sessionsSummary = [...cache.values()]
+      .sort((a, b) => {
+        const aLive = a.status === "running" || a.status === "streaming" ? 1 : 0;
+        const bLive = b.status === "running" || b.status === "streaming" ? 1 : 0;
+        if (aLive !== bLive) return bLive - aLive;
+        return (b.lastEventAt || 0) - (a.lastEventAt || 0);
+      })
+      .map((s) => ({
+        sessionId: s.sessionId,
+        title: s.title,
+        status: s.status,
+        phaseLabel: s.phaseLabel,
+        lastEventAt: s.lastEventAt,
+        totalTools: s.stats.totalTools,
+        runningTools: s.stats.runningTools,
+      }));
+
+    const activeSid = reqSid || sessionsSummary[0]?.sessionId || "";
+    let current = activeSid ? refreshSession(activeSid) : null;
+    if (current && activeSid) {
+      const subs = await hydrateSubagents(activeSid);
+      current = { ...current, subagents: subs };
+      cache.set(activeSid, current);
+    }
+
+    return {
+      ok: true,
+      serverTime: Date.now(),
+      activeSessionId: activeSid,
+      sessions: sessionsSummary,
+      current,
+    };
+  };
+
+  const broadcastNow = () => {
+    notifyTimer = null;
+    if (subscribers.size === 0) return;
+    for (const sub of [...subscribers]) {
+      void buildPayload(sub.sessionId)
+        .then((payload) => {
+          try {
+            sub.res.write(`event: snapshot\ndata: ${JSON.stringify(payload)}\n\n`);
+          } catch {
+            subscribers.delete(sub);
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  const scheduleBroadcast = () => {
+    if (subscribers.size === 0 || notifyTimer) return;
+    notifyTimer = setTimeout(broadcastNow, 180);
+  };
+
+  const disposers = [];
+  if (typeof ctx?.on === "function") {
+    const offSession = ctx.on("session/event", (sessionOrId, event) => {
+      const sid =
+        typeof sessionOrId === "string"
+          ? sessionOrId
+          : String(sessionOrId?.id || sessionOrId?.sessionId || "");
+      if (!sid) return;
+      if (event?.type === "turn/end") {
+        liveStreamState.delete(sid);
+      }
+      refreshSession(sid, typeof sessionOrId === "object" ? sessionOrId : null);
+      scheduleBroadcast();
+    });
+    if (typeof offSession === "function") disposers.push(offSession);
+
+    const offStream = ctx.on("agent/assistant-stream", (payload) => {
+      const sid = String(payload?.agent?.session?.id || "");
+      const frame = payload?.frame;
+      if (!sid || !frame || typeof frame !== "object") return;
+      if (frame.type === "start") {
+        liveStreamState.set(sid, {
+          active: true,
+          kind: "text",
+          text: "",
+          startedAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+        refreshSession(sid);
+        scheduleBroadcast();
+        return;
+      }
+      if (frame.type === "end") {
+        liveStreamState.delete(sid);
+        refreshSession(sid);
+        scheduleBroadcast();
+        return;
+      }
+      if (frame.type === "chunk" && frame.chunk && typeof frame.chunk === "object") {
+        const prev = liveStreamState.get(sid) || {
+          active: true,
+          kind: "text",
+          text: "",
+          startedAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        const cType = String(frame.chunk.type || "");
+        const delta =
+          typeof frame.chunk.delta === "string"
+            ? frame.chunk.delta
+            : typeof frame.chunk.text === "string"
+              ? frame.chunk.text
+              : "";
+        if (cType.includes("reasoning")) prev.kind = "reasoning";
+        else if (cType.includes("text")) prev.kind = "text";
+        if (delta) {
+          const combined = (prev.text + delta).slice(-260);
+          prev.text = combined.replace(/\s+/g, " ").trim().slice(-150);
+        }
+        prev.updatedAt = Date.now();
+        liveStreamState.set(sid, prev);
+        refreshSession(sid);
+        scheduleBroadcast();
+      }
+    });
+    if (typeof offStream === "function") disposers.push(offStream);
+  }
+
+  const handleSnapshotRequest = async (req, res) => {
+    if ((req.method || "GET").toUpperCase() !== "GET") {
+      res.writeHead(405, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "仅支持 GET 请求" }));
+      return;
+    }
+    if (!isAllowedOrigin(req)) {
+      res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "拒绝跨站访问" }));
+      return;
+    }
+    let sessionId = "";
+    try {
+      sessionId = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("sessionId") || "";
+    } catch {}
+    const payload = await buildPayload(sessionId);
+    res.writeHead(200, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+    res.end(JSON.stringify(payload));
+  };
+
+  const handleStreamRequest = async (req, res) => {
+    if ((req.method || "GET").toUpperCase() !== "GET") {
+      res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Method Not Allowed");
+      return;
+    }
+    if (!isAllowedOrigin(req)) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Forbidden");
+      return;
+    }
+    let sessionId = "";
+    try {
+      sessionId = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("sessionId") || "";
+    } catch {}
+
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+
+    const sub = { res, sessionId };
+    subscribers.add(sub);
+
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        cleanup();
+      }
+    }, 15_000);
+
+    const cleanup = () => {
+      clearInterval(heartbeat);
+      subscribers.delete(sub);
+    };
+    req.on?.("close", cleanup);
+    res.on?.("close", cleanup);
+
+    try {
+      const initial = await buildPayload(sessionId);
+      res.write(`event: snapshot\ndata: ${JSON.stringify(initial)}\n\n`);
+    } catch {}
+  };
+
+  const dispose = () => {
+    if (notifyTimer) clearTimeout(notifyTimer);
+    for (const d of disposers) {
+      try {
+        d();
+      } catch {}
+    }
+    for (const sub of subscribers) {
+      try {
+        sub.res.end();
+      } catch {}
+    }
+    subscribers.clear();
+  };
+
+  return { handleSnapshotRequest, handleStreamRequest, dispose };
+}
+
+function mountFinderRoutes(scope, webServer, liveMonitor) {
   if (!webServer || typeof webServer.register !== "function") return false;
   if (globalThis.__DSH_FINDER_ROUTES_MOUNTED__) return true;
   globalThis.__DSH_FINDER_ROUTES_MOUNTED__ = true;
@@ -577,6 +1167,12 @@ function mountFinderRoutes(scope, webServer) {
     { kind: "exact", path: "/plugins/finder-reveal/open", handler: (req, res) => void handleOpenRequest(req, res) },
     { kind: "exact", path: "/plugins/finder-reveal/view", handler: (req, res) => handleViewRequest(req, res) },
     { kind: "exact", path: "/plugins/finder-reveal/zip", handler: (req, res) => void handleZipRequest(req, res) },
+    ...(liveMonitor
+      ? [
+          { kind: "exact", path: "/plugins/finder-reveal/live", handler: (req, res) => void liveMonitor.handleSnapshotRequest(req, res) },
+          { kind: "exact", path: "/plugins/finder-reveal/live/stream", handler: (req, res) => void liveMonitor.handleStreamRequest(req, res) },
+        ]
+      : []),
   ];
   const registerAll = () => {
     const disposers = routes.map((route) => webServer.register(route));
@@ -659,16 +1255,21 @@ export function apply(ctx, config = {}) {
     hasCommands: Boolean(ctx?.commands || ctx?.get?.("commands")),
   });
 
+  const liveMonitor = createDshLiveMonitor(ctx);
+  if (typeof ctx?.effect === "function") {
+    ctx.effect(() => () => liveMonitor.dispose());
+  }
+
   let routesMounted = false;
   const directWs = ctx?.webServer ?? ctx?.get?.("webServer");
   if (directWs) {
-    routesMounted = mountFinderRoutes(ctx, directWs);
+    routesMounted = mountFinderRoutes(ctx, directWs, liveMonitor);
   }
   if (!routesMounted && typeof ctx?.inject === "function") {
     ctx.inject(["webServer"], (sub) => {
       if (routesMounted) return;
       const ws = sub?.webServer ?? sub?.get?.("webServer");
-      if (ws) routesMounted = mountFinderRoutes(sub, ws);
+      if (ws) routesMounted = mountFinderRoutes(sub, ws, liveMonitor);
     });
   }
 
