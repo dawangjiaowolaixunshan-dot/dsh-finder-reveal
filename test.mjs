@@ -11,6 +11,7 @@ import {
   fallbackSummarizeTitle,
   forwardCompactCommand,
   generateThreadTopicTitle,
+  handleComposerDiagRequest,
   handleOpenRequest,
   handleViewRequest,
   handleZipRequest,
@@ -318,10 +319,20 @@ test("buildLiveSessionSnapshot folds DSH events into live timeline, todos, goal,
   assert.equal(liveSnap.todos.length, 2);
   assert.equal(liveSnap.todos[0].status, "done");
   assert.equal(liveSnap.todos[1].status, "in_progress");
+  assert.equal(liveSnap.progress?.mode, "todos");
+  assert.equal(liveSnap.progress?.total, 2);
+  assert.equal(liveSnap.progress?.done, 1);
+  assert.equal(liveSnap.progress?.remaining, 1);
+  assert.equal(liveSnap.progress?.inProgress, 1);
+  assert.equal(liveSnap.progress?.percent, 50);
+  assert.equal(liveSnap.progress?.etaConfidence, "measured");
+  assert.ok(liveSnap.progress?.estimatedRemainingMs >= 5000);
+  assert.ok(liveSnap.progress?.etaTargetAt > base);
   assert.equal(liveSnap.stats.totalTools, 3);
   assert.equal(liveSnap.stats.runningTools, 1);
   assert.equal(liveSnap.stats.editedFiles, 1);
   assert.equal(liveSnap.steps[0].callId, "c3");
+  assert.equal(liveSnap.steps[0].stepIndex, 3);
   assert.equal(liveSnap.steps[0].filePath, "/Users/demo/project/client.js");
   assert.equal(liveSnap.steps[0].status, "running");
 
@@ -339,4 +350,335 @@ test("buildLiveSessionSnapshot folds DSH events into live timeline, todos, goal,
   assert.equal(settledSnap.stats.failedTools, 1);
   assert.equal(settledSnap.steps[0].status, "error");
   assert.equal(settledSnap.steps[0].durationMs, 600);
+});
+
+test("handleOpenRequest blocks directory when reveal=0&expectFile=1 and opens docx directly", async () => {
+  const mkRes = () => {
+    let status = 0;
+    let body = "";
+    return {
+      writeHead(code) {
+        status = code;
+      },
+      end(chunk = "") {
+        body = String(chunk);
+      },
+      json() {
+        return { status, body: JSON.parse(body || "{}") };
+      },
+    };
+  };
+
+  let opened = null;
+  const rDir = mkRes();
+  await handleOpenRequest(
+    {
+      method: "POST",
+      url: "/plugins/finder-reveal/open?path=%2FUsers%2Fdemo%2Fdocs&reveal=0&expectFile=1",
+      headers: { origin: "http://127.0.0.1:51673" },
+    },
+    rDir,
+    {
+      exists: () => true,
+      stat: () => ({ isDirectory: () => true }),
+      runOpener: async (p, rev) => {
+        opened = { p, rev };
+        return { ok: true };
+      },
+    },
+  );
+  assert.equal(rDir.json().status, 400);
+  assert.equal(rDir.json().body.isDirectory, true);
+  assert.equal(opened, null);
+
+  const rDocx = mkRes();
+  await handleOpenRequest(
+    {
+      method: "POST",
+      url: "/plugins/finder-reveal/open?path=%2FUsers%2Fdemo%2Freport.docx&reveal=0&expectFile=1",
+      headers: { origin: "http://127.0.0.1:51673" },
+    },
+    rDocx,
+    {
+      exists: () => true,
+      stat: () => ({ isDirectory: () => false }),
+      runOpener: async (p, rev) => {
+        opened = { p, rev };
+        return { ok: true };
+      },
+    },
+  );
+  assert.equal(rDocx.json().status, 200);
+  assert.deepEqual(opened, { p: "/Users/leidai/Documents/demo/report.docx".replace("/Users/leidai/Documents/demo", "/Users/demo"), rev: false });
+});
+
+test("buildLiveSessionSnapshot unwraps agy_tool calls and estimates stage countdown when no checklist exists", () => {
+  const base = 1_700_000_000_000;
+  // 1) agy_tool 包裹的 update_steps + edit_file
+  const agyEvents = [
+    { type: "turn/start", seq: 1, time: base, data: {} },
+    {
+      type: "tool/call",
+      seq: 2,
+      time: base + 10_000,
+      data: {
+        callId: "a1",
+        name: "agy_tool",
+        arguments: JSON.stringify({
+          tool: "update_steps",
+          input: {
+            steps: [
+              { title: "排查日志", status: "done" },
+              { title: "修复接口", status: "in_progress" },
+              { title: "运行测试", status: "pending" },
+            ],
+          },
+        }),
+      },
+    },
+    { type: "tool/result", seq: 3, time: base + 10_100, data: { callId: "a1" } },
+    {
+      type: "tool/call",
+      seq: 4,
+      time: base + 12_000,
+      data: {
+        callId: "a2",
+        name: "agy_tool",
+        arguments: JSON.stringify({
+          tool: "edit_file",
+          input: { Path: "/Users/demo/project/index.js" },
+        }),
+      },
+    },
+  ];
+  const agySnap = buildLiveSessionSnapshot("sess-agy", agyEvents, { title: "反重力会话" });
+  assert.equal(agySnap.todos.length, 3);
+  assert.equal(agySnap.progress.mode, "todos");
+  assert.equal(agySnap.progress.done, 1);
+  assert.equal(agySnap.progress.remaining, 2);
+  assert.equal(agySnap.progress.percent, 33);
+  assert.equal(agySnap.progress.etaConfidence, "measured");
+  assert.ok(agySnap.progress.estimatedRemainingMs >= 10_000);
+  assert.equal(agySnap.stats.editedFiles, 1);
+  assert.equal(agySnap.steps[0].actionLabel, "改代码");
+  assert.equal(agySnap.steps[0].filePath, "/Users/demo/project/index.js");
+
+  // 2) 无 update_steps 时自动生成智能阶段估步与倒计时
+  const noTodoEvents = [
+    { type: "turn/start", seq: 1, time: base, data: {} },
+    {
+      type: "tool/call",
+      seq: 2,
+      time: base + 5_000,
+      data: { callId: "n1", name: "agy_tool", arguments: JSON.stringify({ tool: "read_file", input: { Path: "/Users/demo/a.js" } }) },
+    },
+    { type: "tool/result", seq: 3, time: base + 6_000, data: { callId: "n1" } },
+    {
+      type: "tool/call",
+      seq: 4,
+      time: base + 12_000,
+      data: { callId: "n2", name: "agy_tool", arguments: JSON.stringify({ tool: "edit_file", input: { Path: "/Users/demo/a.js" } }) },
+    },
+  ];
+  const estSnap = buildLiveSessionSnapshot("sess-est", noTodoEvents, { title: "无清单会话" });
+  assert.equal(estSnap.progress.mode, "estimated");
+  assert.equal(estSnap.progress.total, 4);
+  assert.equal(estSnap.progress.done, 1);
+  assert.equal(estSnap.progress.remaining, 3);
+  assert.equal(estSnap.todos.length, 4);
+  assert.ok(estSnap.progress.estimatedRemainingMs > 0);
+  assert.ok(estSnap.progress.etaTargetAt > base + 12_000);
+});
+
+test("buildLiveSessionSnapshot isolates current turn steps and derives readable thread titles", () => {
+  const base = 1_700_000_000_000;
+  const events = [
+    // 第 1 轮旧任务
+    { type: "user/message", seq: 1, time: base, data: { text: "帮我修一下昨天的旧问题" } },
+    { type: "turn/start", seq: 2, time: base + 100, data: {} },
+    { type: "tool/call", seq: 3, time: base + 200, data: { callId: "old1", name: "read_file", arguments: JSON.stringify({ Path: "/tmp/old.js" }) } },
+    { type: "tool/result", seq: 4, time: base + 400, data: { callId: "old1" } },
+    { type: "turn/end", seq: 5, time: base + 500, data: { reason: { kind: "completed" } } },
+    // 第 2 轮当前新任务
+    { type: "user/message", seq: 6, time: base + 10_000, data: { text: "优化实时进度面板倒计时" } },
+    { type: "turn/start", seq: 7, time: base + 10_100, data: {} },
+    { type: "tool/call", seq: 8, time: base + 10_200, data: { callId: "new1", name: "edit_file", arguments: JSON.stringify({ Path: "/tmp/new.js" }) } },
+  ];
+
+  const snap = buildLiveSessionSnapshot("session-076e986a-3bb9-41e2-8518-7ce9e2ea0dc7", events, {
+    title: "会话 session-",
+    cwd: "/Users/leidai/Documents/dsh调优",
+  });
+  assert.equal(snap.turnCount, 2);
+  // 只统计本轮任务，不把第 1 轮的 old1 混进来
+  assert.equal(snap.stats.totalTools, 1);
+  assert.equal(snap.steps.length, 1);
+  assert.equal(snap.steps[0].callId, "new1");
+  assert.equal(snap.steps[0].stepIndex, 1);
+  // 标题不再是“会话 session-”，而是本轮任务摘要
+  assert.equal(snap.title, "优化实时进度面板倒计时");
+
+  // 既无标题也无用户消息时，用项目目录名 + 去前缀短 ID
+  const fallbackSnap = buildLiveSessionSnapshot("session-076e986a-3bb9-41e2-8518-7ce9e2ea0dc7", [], {
+    cwd: "/Users/leidai/Documents/dsh调优",
+  });
+  assert.equal(fallbackSnap.title, "dsh调优 · 076e98");
+});
+
+test("healStaleContextSurface clears leaked data-lc-surface without affecting visible context views", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const src = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  let modMap = null;
+  runInNewContext(src, {
+    window: {
+      __ModuleLoader__: {
+        load: (m) => {
+          modMap = m;
+        },
+      },
+      getComputedStyle: (el) => el._style ?? { display: "block", visibility: "visible" },
+    },
+  });
+  const mod = modMap.factory(() => null);
+  assert.equal(typeof mod.healStaleContextSurface, "function");
+
+  const makeScroller = (surfaces) => {
+    const attrs = new Set(["data-lc-surface"]);
+    return {
+      attrs,
+      removeAttribute: (name) => attrs.delete(name),
+      querySelectorAll: () => surfaces,
+    };
+  };
+
+  const activeSurfaceScroller = makeScroller([
+    { hidden: false, _style: { display: "block", visibility: "visible" }, getBoundingClientRect: () => ({ width: 600, height: 400 }) },
+  ]);
+  const hiddenSurfaceScroller = makeScroller([
+    { hidden: false, _style: { display: "none", visibility: "visible" }, getBoundingClientRect: () => ({ width: 0, height: 0 }) },
+  ]);
+  const staleEmptyScroller = makeScroller([]);
+
+  const mockDoc = {
+    querySelectorAll: (sel) => {
+      assert.equal(sel, "[data-conversation-scroll][data-lc-surface]");
+      return [activeSurfaceScroller, hiddenSurfaceScroller, staleEmptyScroller];
+    },
+  };
+
+  const healed = mod.healStaleContextSurface(mockDoc);
+  assert.equal(healed, 2);
+  assert.equal(activeSurfaceScroller.attrs.has("data-lc-surface"), true);
+  assert.equal(hiddenSurfaceScroller.attrs.has("data-lc-surface"), false);
+  assert.equal(staleEmptyScroller.attrs.has("data-lc-surface"), false);
+});
+
+test("handleComposerDiagRequest persists blackbox snapshots and reads them back", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "dfr-diag-"));
+  const logFile = join(dir, "composer-blackbox.ndjson");
+  try {
+    const makeRes = () => {
+      let status = 0;
+      let body = "";
+      return {
+        writeHead(code) {
+          status = code;
+        },
+        end(chunk) {
+          body = String(chunk || "");
+        },
+        result: () => ({ status, json: JSON.parse(body) }),
+      };
+    };
+
+    const postReq = Readable.from([JSON.stringify({ event: "auto-detected-missing", snapshot: { missingReason: "seat-offscreen" } })]);
+    postReq.method = "POST";
+    postReq.headers = { origin: "dsh-app://app" };
+    const postRes = makeRes();
+    await handleComposerDiagRequest(postReq, postRes, { logFile });
+    assert.equal(postRes.result().status, 200);
+    assert.equal(postRes.result().json.ok, true);
+
+    const getReq = Readable.from([]);
+    getReq.method = "GET";
+    getReq.headers = { origin: "dsh-app://app" };
+    const getRes = makeRes();
+    await handleComposerDiagRequest(getReq, getRes, { logFile });
+    assert.equal(getRes.result().status, 200);
+    assert.equal(getRes.result().json.count, 1);
+    assert.equal(getRes.result().json.entries[0].event, "auto-detected-missing");
+    assert.equal(getRes.result().json.entries[0].snapshot.missingReason, "seat-offscreen");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("inspectComposerHealth detects missing composer seat and skips when approval/context view is active", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const src = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  let modMap = null;
+  runInNewContext(src, {
+    window: {
+      innerWidth: 1440,
+      innerHeight: 900,
+      __ModuleLoader__: { load: (m) => { modMap = m; } },
+      getComputedStyle: (el) => el._style ?? { display: "flex", visibility: "visible", opacity: "1", position: "sticky", bottom: "0px" },
+    },
+  });
+  const mod = modMap.factory(() => null);
+
+  const makeDoc = ({ seatEl = null, cardEl = null, slotError = null, approvalVisible = false } = {}) => {
+    const scrollEl = {
+      attributes: [{ name: "data-conversation-scroll", value: "" }],
+      scrollTop: 0,
+      scrollHeight: 2000,
+      clientHeight: 800,
+      querySelector: (sel) => (sel === "[data-composer-seat]" ? seatEl : null),
+      querySelectorAll: () => [],
+    };
+    const contentEl = {
+      getAttribute: (n) => (n === "data-content-phase" ? "active" : "sess-1"),
+      closest: () => ({ getAttribute: () => "active" }),
+    };
+    return {
+      querySelector: (sel) => {
+        if (sel === "[data-conversation-content]") return contentEl;
+        if (sel === "[data-conversation-scroll]") return scrollEl;
+        if (sel === "[data-composer-card]") return cardEl;
+        if (sel.includes("[data-approval-key]")) {
+          return approvalVisible
+            ? { hidden: false, _style: { display: "block", visibility: "visible" }, getBoundingClientRect: () => ({ width: 500, height: 120 }) }
+            : null;
+        }
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === "[data-slot-error]") return slotError ? [{ getAttribute: () => slotError }] : [];
+        return [];
+      },
+    };
+  };
+
+  const absent = mod.inspectComposerHealth(makeDoc({ seatEl: null }));
+  assert.equal(absent.missing, true);
+  assert.equal(absent.missingReason, "seat-absent");
+
+  const offscreenSeat = {
+    attributes: [{ name: "data-composer-seat", value: "" }],
+    _style: { display: "flex", visibility: "visible", opacity: "1", position: "static" },
+    getBoundingClientRect: () => ({ top: 1200, bottom: 1320, left: 100, right: 900, width: 800, height: 120 }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    children: [],
+  };
+  const offscreen = mod.inspectComposerHealth(makeDoc({ seatEl: offscreenSeat }));
+  assert.equal(offscreen.missing, true);
+  assert.ok(offscreen.missingReason.startsWith("seat-offscreen:"));
+
+  const withApproval = mod.inspectComposerHealth(makeDoc({ seatEl: null, approvalVisible: true }));
+  assert.equal(withApproval.missing, false);
 });

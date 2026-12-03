@@ -122,7 +122,11 @@ function isAllowedOrigin(req) {
   }
 }
 
-export async function handleOpenRequest(req, res, { runOpener = defaultRunOpener, exists = existsSync } = {}) {
+export async function handleOpenRequest(
+  req,
+  res,
+  { runOpener = defaultRunOpener, exists = existsSync, stat = statSync } = {},
+) {
   const json = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(body));
@@ -144,9 +148,24 @@ export async function handleOpenRequest(req, res, { runOpener = defaultRunOpener
 
   const rawPath = parsedUrl.searchParams.get("path") || "";
   const reveal = parsedUrl.searchParams.get("reveal") !== "0";
+  const expectFile = parsedUrl.searchParams.get("expectFile") === "1";
   const resolved = resolveExistingTarget(rawPath, { reveal, exists });
   if (!resolved.ok) {
     return json(404, { ok: false, error: resolved.error });
+  }
+
+  if (!reveal && expectFile) {
+    try {
+      const info = stat(resolved.path);
+      if (info && typeof info.isDirectory === "function" && info.isDirectory()) {
+        return json(400, {
+          ok: false,
+          isDirectory: true,
+          path: resolved.path,
+          error: "目标路径是文件夹而非文件，已阻止误开目录",
+        });
+      }
+    } catch {}
   }
 
   const launched = await runOpener(resolved.path, reveal);
@@ -597,16 +616,25 @@ const LIVE_ACTION_META = {
   update_goal: { category: "plan", label: "更新目标" },
   get_goal: { category: "plan", label: "查目标" },
   ask_user_question: { category: "questions", label: "请示用户" },
+  ask_question: { category: "questions", label: "请示用户" },
   request_user_input: { category: "questions", label: "等待回复" },
+  invoke_subagent: { category: "subagents", label: "派子助手" },
+  view_file: { category: "read", label: "读文件" },
+  write_to_file: { category: "write", label: "写文件" },
+  replace_file_content: { category: "edit", label: "改代码" },
+  multi_replace_file_content: { category: "edit", label: "改代码" },
+  list_dir: { category: "search", label: "列目录" },
+  grep_search: { category: "search", label: "搜代码" },
+  find_by_name: { category: "search", label: "找文件" },
 };
 
 const LIVE_DETAIL_KEYS = [
-  "title", "description", "objective", "task", "task_name", "name", "question",
-  "prompt", "message", "command", "CommandLine", "cmd", "queries", "query",
-  "pattern", "url", "uri", "file_path", "Path", "path", "target", "action", "status",
+  "toolSummary", "Description", "title", "description", "objective", "task", "task_name", "name", "question",
+  "Prompt", "prompt", "message", "command", "CommandLine", "cmd", "queries", "query",
+  "pattern", "url", "uri", "TargetFile", "file_path", "Path", "path", "DirectoryPath", "target", "action", "status",
 ];
 
-const LIVE_PATH_KEYS = ["file_path", "Path", "path", "target"];
+const LIVE_PATH_KEYS = ["TargetFile", "file_path", "Path", "path", "DirectoryPath", "target"];
 const LIVE_MAX_STEPS = 48;
 const LIVE_MAX_SESSIONS = 32;
 
@@ -637,6 +665,118 @@ function compactOneLine(value, maxLen = 140) {
   s = s.replace(/\s+/g, " ").trim();
   if (s.length > maxLen) return `${s.slice(0, maxLen - 1).trimEnd()}…`;
   return s;
+}
+
+function unwrapToolCall(rawToolName, rawArgsObj) {
+  let toolName = String(rawToolName || "tool").trim();
+  let argsObj = rawArgsObj;
+  if (toolName === "agy_tool" && argsObj && typeof argsObj.tool === "string" && argsObj.tool.trim()) {
+    toolName = argsObj.tool.trim();
+    const inner = parseJsonObject(argsObj.input);
+    argsObj = inner || argsObj;
+  }
+  if (/^(call_mcp_tool|callMcpTool|call_mcp|mcp_call)$/i.test(toolName) && argsObj) {
+    const innerName = argsObj.ToolName || argsObj.tool_name || argsObj.toolName || argsObj.name;
+    if (typeof innerName === "string" && innerName.trim()) {
+      toolName = innerName.trim();
+      const innerArgs = parseJsonObject(argsObj.Arguments ?? argsObj.arguments ?? argsObj.args ?? argsObj.input);
+      if (innerArgs) argsObj = innerArgs;
+    }
+  }
+  return { toolName, argsObj };
+}
+
+function buildEstimatedStagePlan(steps, status, turnStartedAt, lastEventAt) {
+  const hasAny = steps.length > 0 || status === "running" || status === "streaming";
+  if (!hasAny) return null;
+
+  const hasReadOrSearch = steps.some((s) => s.category === "read" || s.category === "search" || s.category === "web");
+  const hasEditOrWrite = steps.some((s) => s.category === "edit" || s.category === "write");
+  const lastEditIdx = [...steps].map((s, i) => (s.category === "edit" || s.category === "write" ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  const hasVerifyAfterEdit = lastEditIdx >= 0 && steps.slice(lastEditIdx + 1).some((s) => s.category === "commands");
+  const hasCommands = steps.some((s) => s.category === "commands");
+  const isSettled = status === "idle";
+  const isErr = status === "error";
+
+  const stages = [
+    { title: "理解任务与排查现状", status: "pending" },
+    { title: hasEditOrWrite ? "修改文件与落地实现" : "分析定位与整理方案", status: "pending" },
+    { title: hasEditOrWrite ? "验证改动与自检" : "核验细节与补充证据", status: "pending" },
+    { title: "汇总结果并回复", status: "pending" },
+  ];
+
+  if (isSettled) {
+    for (const st of stages) st.status = "done";
+  } else if (isErr) {
+    stages[0].status = "done";
+    stages[1].status = hasEditOrWrite || hasCommands ? "done" : "failed";
+    stages[2].status = hasEditOrWrite || hasCommands ? "failed" : "pending";
+  } else {
+    // running / streaming
+    if (steps.length === 0) {
+      stages[0].status = "in_progress";
+    } else if (hasVerifyAfterEdit) {
+      stages[0].status = "done";
+      stages[1].status = "done";
+      stages[2].status = steps.some((s) => s.status === "running") ? "in_progress" : "done";
+      if (stages[2].status === "done") stages[3].status = "in_progress";
+    } else if (hasEditOrWrite) {
+      stages[0].status = "done";
+      stages[1].status = steps.some((s) => (s.category === "edit" || s.category === "write") && s.status === "running")
+        ? "in_progress"
+        : "done";
+      if (stages[1].status === "done") stages[2].status = "in_progress";
+    } else if (hasReadOrSearch || hasCommands) {
+      stages[0].status = steps.length >= 2 ? "done" : "in_progress";
+      if (stages[0].status === "done") stages[1].status = "in_progress";
+    } else {
+      stages[0].status = "in_progress";
+    }
+  }
+
+  const total = stages.length;
+  const done = stages.filter((s) => s.status === "done").length;
+  const failed = stages.filter((s) => s.status === "failed").length;
+  const inProgress = stages.filter((s) => s.status === "in_progress").length;
+  const remaining = Math.max(0, total - done);
+  const pending = Math.max(0, remaining - inProgress);
+  const percent = Math.round((done / total) * 100);
+
+  const startBase = turnStartedAt || steps[0]?.startedAt || lastEventAt || 0;
+  const anchorAt = lastEventAt || startBase;
+  let avgStepMs = 20_000;
+  let estimatedRemainingMs = 0;
+  let etaTargetAt = 0;
+  let etaConfidence = "done";
+
+  if (remaining > 0) {
+    if (done > 0 && startBase > 0 && anchorAt >= startBase) {
+      const elapsedDoneMs = Math.max(4_000, anchorAt - startBase);
+      avgStepMs = Math.min(180_000, Math.max(8_000, Math.round(elapsedDoneMs / done)));
+    }
+    etaConfidence = "estimated";
+    estimatedRemainingMs = avgStepMs * remaining;
+    etaTargetAt = anchorAt > 0 ? anchorAt + estimatedRemainingMs : 0;
+  }
+
+  return {
+    stages,
+    progress: {
+      mode: "estimated",
+      total,
+      done,
+      inProgress,
+      pending,
+      remaining,
+      failed,
+      percent,
+      avgStepMs,
+      estimatedRemainingMs,
+      etaTargetAt,
+      etaAnchorAt: anchorAt,
+      etaConfidence,
+    },
+  };
 }
 
 function extractToolDetailAndPath(toolName, argsObj) {
@@ -690,6 +830,52 @@ function normalizeTodoStatus(raw) {
   return "pending";
 }
 
+function extractTextFromMessageEvent(data) {
+  const msg = data?.message && typeof data.message === "object" ? data.message : data;
+  const content = msg?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    const parts = [];
+    for (const block of content) {
+      if (typeof block === "string") parts.push(block);
+      else if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") {
+        parts.push(block.text);
+      }
+    }
+    return parts.join(" ");
+  }
+  if (typeof data?.text === "string") return data.text;
+  return "";
+}
+
+function formatShortSessionId(sid) {
+  const raw = String(sid || "").trim();
+  if (!raw) return "";
+  const stripped = raw.replace(/^session[-_]/i, "");
+  return stripped.slice(0, 6) || raw.slice(0, 6);
+}
+
+function resolveSessionDisplayTitle({ sid, metaTitle, cwd, goalTitle, userPrompt }) {
+  const cleanMeta = compactOneLine(metaTitle || "", 48);
+  if (cleanMeta && !/^会话\s*session-/i.test(cleanMeta) && !/^session-[0-9a-f-]+$/i.test(cleanMeta)) {
+    return cleanMeta;
+  }
+  const cleanPrompt = compactOneLine(
+    String(userPrompt || "")
+      .replace(/^\[the previous turn[^\]]*\]\s*/i, "")
+      .replace(/^System instructions:[\s\S]*?\n\n/i, ""),
+    28,
+  );
+  if (cleanPrompt && cleanPrompt.length >= 2) return cleanPrompt;
+  const cleanGoal = compactOneLine(goalTitle || "", 32);
+  if (cleanGoal) return cleanGoal;
+  const shortId = formatShortSessionId(sid);
+  const dirName = cwd ? String(cwd).replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "" : "";
+  if (dirName && shortId) return `${dirName} · ${shortId}`;
+  if (dirName) return dirName;
+  return shortId ? `线程 ${shortId}` : "当前线程";
+}
+
 function extractTodosFromArgs(argsObj) {
   if (!argsObj) return null;
   const rawList = Array.isArray(argsObj.todos)
@@ -727,8 +913,12 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
   let turnStartedAt = 0;
   let lastEventAt = 0;
   let todos = [];
+  let todoStartedAt = 0;
+  let lastTodoAdvanceAt = 0;
+  let lastTodoDoneCount = 0;
   let goal = null;
   let latestText = "";
+  let latestUserPrompt = "";
 
   for (const ev of slice) {
     if (!ev || typeof ev !== "object") continue;
@@ -741,6 +931,15 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
       turnCount += 1;
       turnStartedAt = ts;
       status = "running";
+      // 每轮新任务独立隔离，不把历史老任务的步骤/清单混进来
+      stepMap.clear();
+      steps.length = 0;
+      editedFiles.clear();
+      todos = [];
+      todoStartedAt = 0;
+      lastTodoAdvanceAt = 0;
+      lastTodoDoneCount = 0;
+      latestText = "";
       continue;
     }
 
@@ -751,6 +950,10 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
     }
 
     if (type === "user/message") {
+      const promptText = extractTextFromMessageEvent(data);
+      if (promptText && promptText.trim()) {
+        latestUserPrompt = compactOneLine(promptText, 80);
+      }
       if (!turnStartedAt) turnStartedAt = ts;
       continue;
     }
@@ -769,14 +972,30 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
 
     if (type === "tool/call") {
       const callId = typeof data.callId === "string" && data.callId ? data.callId : `seq-${ev.seq ?? steps.length}`;
-      const toolName = typeof data.name === "string" ? data.name : "tool";
-      const argsObj = parseJsonObject(data.arguments ?? data.args);
+      const rawToolName = typeof data.name === "string" ? data.name : "tool";
+      const rawArgsObj = parseJsonObject(data.arguments ?? data.args);
+      const { toolName, argsObj } = unwrapToolCall(rawToolName, rawArgsObj);
       const action = classifyToolAction(toolName);
       const { detail, filePath } = extractToolDetailAndPath(toolName, argsObj);
 
       if (toolName === "todo_write" || toolName === "update_steps") {
         const parsedTodos = extractTodosFromArgs(argsObj);
-        if (parsedTodos) todos = parsedTodos;
+        if (parsedTodos) {
+          todos = parsedTodos;
+          if (!todoStartedAt && parsedTodos.length > 0) {
+            todoStartedAt = turnStartedAt || ts;
+          }
+          const doneNow = parsedTodos.filter((t) => t.status === "done" || t.status === "skipped").length;
+          if (doneNow > lastTodoDoneCount || !lastTodoAdvanceAt) {
+            lastTodoAdvanceAt = ts;
+            lastTodoDoneCount = doneNow;
+          } else if (doneNow < lastTodoDoneCount) {
+            // 新任务清单重置
+            todoStartedAt = ts;
+            lastTodoAdvanceAt = ts;
+            lastTodoDoneCount = doneNow;
+          }
+        }
       } else if (toolName === "create_goal" || toolName === "update_goal") {
         const title = compactOneLine(argsObj?.objective ?? argsObj?.title ?? argsObj?.goal ?? goal?.title ?? "", 120);
         const goalStatus = compactOneLine(argsObj?.action ?? argsObj?.status ?? "active", 24);
@@ -788,6 +1007,7 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
       }
 
       const record = {
+        stepIndex: steps.length + 1,
         callId,
         toolName,
         category: action.category,
@@ -831,16 +1051,100 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
   const recentSteps = steps.slice(-LIVE_MAX_STEPS).reverse();
   const failedTools = steps.filter((s) => s.status === "error").length;
   const runningTools = steps.filter((s) => s.status === "running").length;
+  const doneTools = steps.filter((s) => s.status === "done").length;
+
+  let progress;
+  if (todos.length > 0) {
+    const total = todos.length;
+    const done = todos.filter((t) => t.status === "done" || t.status === "skipped").length;
+    const failed = todos.filter((t) => t.status === "failed").length;
+    const inProgress = todos.filter((t) => t.status === "in_progress").length;
+    const remaining = Math.max(0, total - done);
+    const pending = Math.max(0, remaining - inProgress);
+    const percent = Math.round((done / total) * 100);
+    const startBase = todoStartedAt || turnStartedAt || lastEventAt || 0;
+    const anchorAt = lastTodoAdvanceAt || lastEventAt || startBase;
+
+    let avgStepMs = 25_000;
+    let estimatedRemainingMs = 0;
+    let etaTargetAt = 0;
+    let etaConfidence = "done";
+
+    if (remaining > 0) {
+      if (done > 0 && startBase > 0 && anchorAt >= startBase) {
+        const elapsedDoneMs = Math.max(3_000, anchorAt - startBase);
+        avgStepMs = Math.min(300_000, Math.max(5_000, Math.round(elapsedDoneMs / done)));
+        etaConfidence = "measured";
+      } else {
+        etaConfidence = "estimated";
+      }
+      estimatedRemainingMs = avgStepMs * remaining;
+      etaTargetAt = anchorAt > 0 ? anchorAt + estimatedRemainingMs : 0;
+    }
+
+    progress = {
+      mode: "todos",
+      total,
+      done,
+      inProgress,
+      pending,
+      remaining,
+      failed,
+      percent,
+      avgStepMs,
+      estimatedRemainingMs,
+      etaTargetAt,
+      etaAnchorAt: anchorAt,
+      etaConfidence,
+    };
+  } else {
+    const est = buildEstimatedStagePlan(steps, status, turnStartedAt, lastEventAt);
+    if (est) {
+      todos = est.stages;
+      progress = est.progress;
+    } else {
+      const finishedDurations = steps.filter((s) => s.status === "done" && s.durationMs > 0).map((s) => s.durationMs);
+      const avgToolMs =
+        finishedDurations.length > 0
+          ? Math.round(finishedDurations.reduce((a, b) => a + b, 0) / finishedDurations.length)
+          : 0;
+      progress = {
+        mode: "tools",
+        total: null,
+        done: doneTools,
+        inProgress: runningTools,
+        pending: 0,
+        remaining: runningTools,
+        failed: failedTools,
+        percent: null,
+        avgStepMs: avgToolMs,
+        estimatedRemainingMs: null,
+        etaTargetAt: 0,
+        etaAnchorAt: lastEventAt || turnStartedAt || 0,
+        etaConfidence: "none",
+      };
+    }
+  }
 
   let phaseLabel = "空闲";
   if (status === "error") phaseLabel = "本轮执行出错";
   else if (runningStep) phaseLabel = `正在${runningStep.actionLabel}`;
   else if (status === "running") phaseLabel = "正在思考…";
 
+  const cwd = typeof meta.cwd === "string" ? meta.cwd : "";
+  const resolvedTitle = resolveSessionDisplayTitle({
+    sid,
+    metaTitle: meta.title,
+    cwd,
+    goalTitle: goal?.title,
+    userPrompt: latestUserPrompt,
+  });
+
   return {
     sessionId: sid,
-    title: compactOneLine(meta.title || "", 60) || (sid ? `会话 ${sid.slice(0, 8)}` : "未命名会话"),
-    cwd: typeof meta.cwd === "string" ? meta.cwd : "",
+    title: resolvedTitle,
+    taskPrompt: latestUserPrompt,
+    cwd,
     status,
     phaseLabel,
     turnCount,
@@ -849,15 +1153,33 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
     liveText: latestText,
     todos,
     goal,
+    progress,
     steps: recentSteps,
     subagents: Array.isArray(meta.subagents) ? meta.subagents : [],
     stats: {
       totalTools: steps.length,
+      doneTools,
       runningTools,
       failedTools,
       editedFiles: editedFiles.size,
     },
   };
+}
+
+function safeCtxGet(scope, key) {
+  if (!scope) return null;
+  if (typeof scope.get === "function") {
+    try {
+      return scope.get(key) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return scope[key] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function createDshLiveMonitor(ctx) {
@@ -867,7 +1189,7 @@ export function createDshLiveMonitor(ctx) {
   let notifyTimer = null;
 
   const getSessionTitleAndCwd = (sid, sessionObj) => {
-    const sess = sessionObj || ctx?.get?.("sessions")?.get?.(sid) || ctx?.sessions?.get?.(sid) || null;
+    const sess = sessionObj || safeCtxGet(ctx, "sessions")?.get?.(sid) || null;
     const title =
       sess?.displayTitle ||
       sess?.title ||
@@ -912,7 +1234,7 @@ export function createDshLiveMonitor(ctx) {
   };
 
   const hydrateSubagents = async (sid) => {
-    const subSvc = ctx?.subagents ?? ctx?.get?.("subagents") ?? null;
+    const subSvc = safeCtxGet(ctx, "subagents");
     if (!sid || !subSvc || typeof subSvc.listDescendants !== "function") return [];
     try {
       const list = await subSvc.listDescendants(sid);
@@ -938,7 +1260,7 @@ export function createDshLiveMonitor(ctx) {
 
     // Also pick up any known live sessions from ctx.sessions if enumerable.
     try {
-      const sessionsSvc = ctx?.sessions ?? ctx?.get?.("sessions");
+      const sessionsSvc = safeCtxGet(ctx, "sessions");
       const all = typeof sessionsSvc?.list === "function" ? sessionsSvc.list() : null;
       if (Array.isArray(all)) {
         for (const s of all.slice(0, 20)) {
@@ -1086,12 +1408,22 @@ export function createDshLiveMonitor(ctx) {
     try {
       sessionId = new URL(req.url || "/", "http://127.0.0.1").searchParams.get("sessionId") || "";
     } catch {}
-    const payload = await buildPayload(sessionId);
-    res.writeHead(200, {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-    });
-    res.end(JSON.stringify(payload));
+    try {
+      const payload = await buildPayload(sessionId);
+      res.writeHead(200, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(JSON.stringify(payload));
+    } catch (err) {
+      writePluginLog("handleSnapshotRequest error", { error: String(err) });
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json; charset=utf-8" });
+      }
+      if (!res.writableEnded) {
+        res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+      }
+    }
   };
 
   const handleStreamRequest = async (req, res) => {
@@ -1159,6 +1491,74 @@ export function createDshLiveMonitor(ctx) {
   return { handleSnapshotRequest, handleStreamRequest, dispose };
 }
 
+export async function handleComposerDiagRequest(
+  req,
+  res,
+  { logFile = join(homedir(), ".dsh", "logs", "composer-blackbox.ndjson") } = {},
+) {
+  const json = (status, body) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(body));
+  };
+  if (!isAllowedOrigin(req)) {
+    return json(403, { ok: false, error: "拒绝跨站调用" });
+  }
+  const method = (req.method || "GET").toUpperCase();
+  if (method === "GET") {
+    try {
+      const lines = existsSync(logFile)
+        ? readFileSync(logFile, "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .slice(-20)
+            .map((line) => {
+              try {
+                return JSON.parse(line);
+              } catch {
+                return { raw: line };
+              }
+            })
+        : [];
+      return json(200, { ok: true, logFile, count: lines.length, entries: lines });
+    } catch (err) {
+      return json(500, { ok: false, error: String(err) });
+    }
+  }
+  if (method !== "POST") {
+    return json(405, { ok: false, error: "仅支持 GET/POST 请求" });
+  }
+  try {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > 65536) {
+        return json(413, { ok: false, error: "上报数据过大" });
+      }
+      chunks.push(buf);
+    }
+    const raw = Buffer.concat(chunks).toString("utf8").trim();
+    let payload = {};
+    if (raw) {
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        payload = { raw };
+      }
+    }
+    mkdirSync(dirname(logFile), { recursive: true });
+    const record = {
+      ts: new Date().toISOString(),
+      ...payload,
+    };
+    appendFileSync(logFile, `${JSON.stringify(record)}\n`, "utf8");
+    return json(200, { ok: true, logFile });
+  } catch (err) {
+    return json(500, { ok: false, error: String(err) });
+  }
+}
+
 function mountFinderRoutes(scope, webServer, liveMonitor) {
   if (!webServer || typeof webServer.register !== "function") return false;
   if (globalThis.__DSH_FINDER_ROUTES_MOUNTED__) return true;
@@ -1167,10 +1567,11 @@ function mountFinderRoutes(scope, webServer, liveMonitor) {
     { kind: "exact", path: "/plugins/finder-reveal/open", handler: (req, res) => void handleOpenRequest(req, res) },
     { kind: "exact", path: "/plugins/finder-reveal/view", handler: (req, res) => handleViewRequest(req, res) },
     { kind: "exact", path: "/plugins/finder-reveal/zip", handler: (req, res) => void handleZipRequest(req, res) },
+    { kind: "exact", path: "/plugins/finder-reveal/diag/composer", handler: (req, res) => void handleComposerDiagRequest(req, res) },
     ...(liveMonitor
       ? [
-          { kind: "exact", path: "/plugins/finder-reveal/live", handler: (req, res) => void liveMonitor.handleSnapshotRequest(req, res) },
-          { kind: "exact", path: "/plugins/finder-reveal/live/stream", handler: (req, res) => void liveMonitor.handleStreamRequest(req, res) },
+          { kind: "exact", path: "/plugins/finder-reveal/live", handler: (req, res) => void Promise.resolve(liveMonitor.handleSnapshotRequest(req, res)).catch(() => {}) },
+          { kind: "exact", path: "/plugins/finder-reveal/live/stream", handler: (req, res) => void Promise.resolve(liveMonitor.handleStreamRequest(req, res)).catch(() => {}) },
         ]
       : []),
   ];
@@ -1250,9 +1651,9 @@ export async function forwardCompactCommand(commandsSvc, invocation) {
 export function apply(ctx, config = {}) {
   if (config?.enabled === false) return;
   writePluginLog("apply started", {
-    hasWebServer: Boolean(ctx?.webServer || ctx?.get?.("webServer")),
-    hasSessionTitle: Boolean(ctx?.sessionTitle || ctx?.get?.("sessionTitle")),
-    hasCommands: Boolean(ctx?.commands || ctx?.get?.("commands")),
+    hasWebServer: Boolean(safeCtxGet(ctx, "webServer")),
+    hasSessionTitle: Boolean(safeCtxGet(ctx, "sessionTitle")),
+    hasCommands: Boolean(safeCtxGet(ctx, "commands")),
   });
 
   const liveMonitor = createDshLiveMonitor(ctx);
@@ -1261,14 +1662,14 @@ export function apply(ctx, config = {}) {
   }
 
   let routesMounted = false;
-  const directWs = ctx?.webServer ?? ctx?.get?.("webServer");
+  const directWs = safeCtxGet(ctx, "webServer");
   if (directWs) {
     routesMounted = mountFinderRoutes(ctx, directWs, liveMonitor);
   }
   if (!routesMounted && typeof ctx?.inject === "function") {
     ctx.inject(["webServer"], (sub) => {
       if (routesMounted) return;
-      const ws = sub?.webServer ?? sub?.get?.("webServer");
+      const ws = safeCtxGet(sub, "webServer");
       if (ws) routesMounted = mountFinderRoutes(sub, ws, liveMonitor);
     });
   }
@@ -1304,7 +1705,7 @@ export function apply(ctx, config = {}) {
 
       st.inFlight = true;
       sessionState.set(sid, st);
-      const llm = ctx.get?.("llm") ?? ctx.llm ?? null;
+      const llm = safeCtxGet(ctx, "llm");
       void generateThreadTopicTitle({
         llm,
         userText: snippet.userText,
@@ -1331,7 +1732,7 @@ export function apply(ctx, config = {}) {
   }
 
   // Register /title command (works on both Desktop and DSH Go mobile).
-  const commandsSvc = ctx.commands ?? ctx.get?.("commands") ?? null;
+  const commandsSvc = safeCtxGet(ctx, "commands");
   if (commandsSvc && typeof commandsSvc.register === "function") {
     try {
       const disposeCmd = commandsSvc.register({
@@ -1353,7 +1754,7 @@ export function apply(ctx, config = {}) {
             return `已将本会话标题修改为：**${custom}**`;
           }
           const snippet = extractSessionDialogSnippet(session);
-          const llm = ctx.get?.("llm") ?? ctx.llm ?? null;
+          const llm = safeCtxGet(ctx, "llm");
           const topic = await generateThreadTopicTitle({
             llm,
             userText: snippet.userText,

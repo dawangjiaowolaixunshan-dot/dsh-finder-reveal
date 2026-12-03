@@ -14,12 +14,15 @@ window.__ModuleLoader__.load({
     const MODAL_ID = "dsh-finder-reveal-preview-modal";
     const DOCK_ID = "dsh-finder-reveal-dock";
     const RADAR_DRAWER_ID = "dsh-finder-reveal-radar-drawer";
+    const RESCUE_BTN_ID = "dsh-finder-reveal-rescue-btn";
     const AUTO_COMPACT_KEY = "dfr_auto_compact_v1";
     const COLLAPSED_KEY = "dfr_dock_collapsed_v1";
 
     const WEB_EXT_RE = /\.(?:html?|xhtml|svg)$/i;
     const VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv)$/i;
     const AUDIO_EXT_RE = /\.(?:mp3|wav|m4a|aac|ogg|flac)$/i;
+    const EXTERNAL_DOC_EXT_RE = /\.(?:docx?|xlsx?|xlsm|pptx?|pdf|pages|numbers|key|rtf|wps|odt|ods|odp)$/i;
+    const HAS_FILE_EXT_RE = /\/[^/]+\.[a-z0-9]{1,8}$/i;
 
     const CSS = `
 #${MENU_ID} {
@@ -80,6 +83,45 @@ window.__ModuleLoader__.load({
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   pointer-events: none;
   transition: opacity 0.2s ease;
+}
+#${RESCUE_BTN_ID} {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2147483645;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  background: rgba(28, 24, 18, 0.94);
+  color: #fde68a;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+#${RESCUE_BTN_ID} button {
+  border: 0;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fef3c7;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+#${RESCUE_BTN_ID} button:hover {
+  background: rgba(245, 158, 11, 0.36);
+}
+#${RESCUE_BTN_ID} button.dfr-rescue-reload {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fecaca;
+}
+#${RESCUE_BTN_ID} button.dfr-rescue-reload:hover {
+  background: rgba(239, 68, 68, 0.42);
 }
 #${MODAL_ID} {
   position: fixed;
@@ -501,7 +543,7 @@ table[data-dfr-table="1"] code {
 }
 .dfr-live-metrics {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 .dfr-live-metric {
@@ -512,16 +554,101 @@ table[data-dfr-table="1"] code {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+.dfr-live-metric--accent {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 8%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 26%, transparent);
+}
+.dfr-live-metric--warn {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 10%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 30%, transparent);
 }
 .dfr-live-metric-val {
   font-size: 14px;
   font-weight: 600;
   font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   color: var(--dsw-alias-label-primary, inherit);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dfr-live-metric-label {
   font-size: 11px;
   color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.8));
+}
+.dfr-live-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.05));
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, 0.12));
+}
+.dfr-live-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dfr-live-progress-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary, inherit);
+  min-width: 0;
+}
+.dfr-live-progress-pct {
+  flex: none;
+  font-size: 13px;
+  font-weight: 700;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--dsw-alias-brand-primary, #4d6bfe);
+}
+.dfr-live-eta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  background: var(--dsw-alias-bg-layer-2, rgba(127, 127, 127, 0.1));
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dfr-live-eta-pill--counting {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 14%, transparent);
+  color: var(--dsw-alias-brand-primary, #4d6bfe);
+}
+.dfr-live-eta-pill--overtime {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d97706) 15%, transparent);
+  color: var(--dsw-alias-state-warn-primary, #d97706);
+}
+.dfr-live-eta-pill--done {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #16a34a) 14%, transparent);
+  color: var(--dsw-alias-state-success-primary, #16a34a);
+}
+@keyframes dfrLiveFlow {
+  0% { transform: translateX(-60%); }
+  100% { transform: translateX(260%); }
+}
+.dfr-live-bar-fill--indeterminate {
+  width: 38%;
+  animation: dfrLiveFlow 1.5s ease-in-out infinite;
+}
+.dfr-live-todo-idx {
+  flex: none;
+  font-size: 10.5px;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.8));
+  min-width: 26px;
+}
+.dfr-live-step-idx {
+  flex: none;
+  font-size: 10.5px;
+  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  color: var(--dsw-alias-label-tertiary, rgba(127, 127, 127, 0.75));
 }
 .dfr-live-stream-box {
   padding: 8px 10px;
@@ -677,12 +804,20 @@ table[data-dfr-table="1"] code {
     }
 
     function extractPathFromTarget(target) {
+      let fallbackDir = null;
+      const remember = (candidate) => {
+        if (!candidate) return null;
+        if (HAS_FILE_EXT_RE.test(candidate)) return candidate;
+        if (!fallbackDir) fallbackDir = candidate;
+        return null;
+      };
+
       const selected = window.getSelection?.()?.toString?.()?.trim();
       if (selected) {
         const m = ABS_PATH_RE.exec(selected);
         if (m) {
-          const p = cleanCandidatePath(m[0]);
-          if (p) return p;
+          const hit = remember(cleanCandidatePath(m[0]));
+          if (hit) return hit;
         }
       }
 
@@ -702,13 +837,13 @@ table[data-dfr-table="1"] code {
         for (const val of attrs) {
           if (!val) continue;
           if (/^file:\/\//i.test(val) || val.includes("path=") || val.startsWith("/") || val.startsWith("~/")) {
-            const p = cleanCandidatePath(val);
-            if (p) return p;
+            const hit = remember(cleanCandidatePath(val));
+            if (hit) return hit;
           }
           const m = ABS_PATH_RE.exec(val);
           if (m) {
-            const p = cleanCandidatePath(m[0]);
-            if (p) return p;
+            const hit = remember(cleanCandidatePath(m[0]));
+            if (hit) return hit;
           }
         }
 
@@ -716,8 +851,8 @@ table[data-dfr-table="1"] code {
           const media = el.querySelector?.("img[src], video[src], source[src]");
           const mediaSrc = media?.getAttribute?.("src");
           if (mediaSrc) {
-            const p = cleanCandidatePath(mediaSrc);
-            if (p) return p;
+            const hit = remember(cleanCandidatePath(mediaSrc));
+            if (hit) return hit;
           }
         }
 
@@ -725,15 +860,16 @@ table[data-dfr-table="1"] code {
         if (tag === "A" || tag === "CODE" || tag === "SPAN" || tag === "BUTTON" || tag === "DIV" || tag === "LI") {
           const text = (el.textContent || "").trim();
           if (text.length > 0 && text.length <= 400) {
-            const m = ABS_PATH_RE.exec(text);
-            if (m) {
-              const p = cleanCandidatePath(m[0]);
-              if (p) return p;
+            const re = new RegExp(ABS_PATH_RE.source, "g");
+            let match;
+            while ((match = re.exec(text)) !== null) {
+              const hit = remember(cleanCandidatePath(match[0]));
+              if (hit) return hit;
             }
           }
         }
       }
-      return null;
+      return fallbackDir;
     }
 
     function showToast(message) {
@@ -751,8 +887,9 @@ table[data-dfr-table="1"] code {
       }, 2400);
     }
 
-    async function openPath(filePath, reveal) {
-      const url = `${getApiOrigin()}/plugins/finder-reveal/open?path=${encodeURIComponent(filePath)}&reveal=${reveal ? "1" : "0"}`;
+    async function openPath(filePath, reveal, { expectFile = false } = {}) {
+      const qs = `path=${encodeURIComponent(filePath)}&reveal=${reveal ? "1" : "0"}${expectFile ? "&expectFile=1" : ""}`;
+      const url = `${getApiOrigin()}/plugins/finder-reveal/open?${qs}`;
       try {
         const res = await fetch(url, { method: "POST" });
         const data = await res.json().catch(() => ({}));
@@ -1248,7 +1385,7 @@ table[data-dfr-table="1"] code {
         return null;
       }
 
-      return function QuickCompactDock() {
+      const SafeQuickCompactDock = function SafeQuickCompactDock() {
         const [autoCompact, setAutoCompact] = useState(() => {
           try {
             return localStorage.getItem(AUTO_COMPACT_KEY) !== "0";
@@ -1393,9 +1530,148 @@ table[data-dfr-table="1"] code {
           ),
         );
       };
+
+      const ComponentBase = ReactMod?.Component;
+      if (typeof ComponentBase !== "function") {
+        return SafeQuickCompactDock;
+      }
+
+      return class QuickCompactDockBoundary extends ComponentBase {
+        constructor(props) {
+          super(props);
+          this.state = { failed: false };
+        }
+        static getDerivedStateFromError() {
+          return { failed: true };
+        }
+        componentDidCatch(err) {
+          console.warn("[dsh-finder-reveal] QuickCompactDock error caught:", err);
+        }
+        render() {
+          if (this.state.failed) return null;
+          return h(SafeQuickCompactDock, this.props);
+        }
+      };
     }
 
     let activeDrawerCleanup = null;
+
+    function formatCountdownClock(ms) {
+      const totalSec = Math.max(0, Math.ceil((ms || 0) / 1000));
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+
+    function computeLiveProgressView(current, nowTs) {
+      const isActive = current?.status === "running" || current?.status === "streaming";
+      const elapsedMs =
+        isActive && current?.turnStartedAt
+          ? Math.max(0, nowTs - current.turnStartedAt)
+          : current?.lastEventAt && current?.turnStartedAt && current.lastEventAt >= current.turnStartedAt
+            ? current.lastEventAt - current.turnStartedAt
+            : 0;
+
+      const todos = Array.isArray(current?.todos) ? current.todos : [];
+      const p = current?.progress || null;
+      const isEstimatedPlan = p?.mode === "estimated";
+      const hasPlan = (p && (p.mode === "todos" || p.mode === "estimated") && p.total > 0) || todos.length > 0;
+
+      if (hasPlan) {
+        const total = p?.total ?? todos.length;
+        const done = p?.done ?? todos.filter((t) => t.status === "done" || t.status === "skipped").length;
+        const inProgress = p?.inProgress ?? todos.filter((t) => t.status === "in_progress").length;
+        const remaining = p?.remaining ?? Math.max(0, total - done);
+        const percent = p?.percent ?? (total > 0 ? Math.round((done / total) * 100) : 0);
+
+        let etaText = "—";
+        let etaSub = isEstimatedPlan ? "估算倒计时" : "预计倒计时";
+        let etaState = "none";
+
+        if (remaining === 0) {
+          etaText = "已完成";
+          etaSub = "全部完成";
+          etaState = "done";
+        } else if (isActive && p?.etaTargetAt > 0) {
+          const leftMs = p.etaTargetAt - nowTs;
+          if (leftMs > 0) {
+            etaText = formatCountdownClock(leftMs);
+            etaSub = p.etaConfidence === "measured" ? "预计还剩" : "估算还剩";
+            etaState = "counting";
+          } else {
+            etaText = `+${formatDurationShort(Math.abs(leftMs))}`;
+            etaSub = "即将收尾 · 已超预估";
+            etaState = "overtime";
+          }
+        } else if (p?.estimatedRemainingMs > 0) {
+          etaText = formatCountdownClock(p.estimatedRemainingMs);
+          etaSub = p.etaConfidence === "measured" ? "预计还剩" : "估算还剩";
+          etaState = "counting";
+        }
+
+        const prefix = isEstimatedPlan ? "约 " : "";
+        const summaryLine =
+          remaining === 0
+            ? `全部 ${total} 步已完成`
+            : inProgress > 0
+              ? `已做 ${done} 步 · 进行中 ${inProgress} 步 · 还剩 ${prefix}${remaining} 步`
+              : `已做 ${done} 步 · 还剩 ${prefix}${remaining} 步（共 ${prefix}${total} 步）`;
+
+        return {
+          hasPlan: true,
+          isEstimatedPlan,
+          isActive,
+          elapsedMs,
+          total,
+          done,
+          inProgress,
+          remaining,
+          percent,
+          etaText,
+          etaSub,
+          etaState,
+          summaryLine,
+          doneMetricVal: `${done}/${total}`,
+          doneMetricLabel: isEstimatedPlan ? "已完成 / 预计总步数" : "已完成 / 总步数",
+          remainMetricVal: remaining === 0 ? "0 步" : `${prefix}${remaining} 步`,
+          remainMetricLabel: remaining === 0 ? "剩余步数（已清零）" : isEstimatedPlan ? "预计还剩" : "还剩步数",
+        };
+      }
+
+      const doneTools = p?.done ?? current?.stats?.doneTools ?? Math.max(0, (current?.stats?.totalTools ?? 0) - (current?.stats?.runningTools ?? 0));
+      const runningTools = p?.inProgress ?? current?.stats?.runningTools ?? 0;
+      const totalTools = current?.stats?.totalTools ?? doneTools + runningTools;
+      const summaryLine = isActive
+        ? runningTools > 0
+          ? `已执行 ${doneTools} 步 · 进行中 ${runningTools} 步`
+          : doneTools > 0
+            ? `已执行 ${doneTools} 步 · 正在推进下一步…`
+            : "本轮刚启动，等待首个步骤…"
+        : totalTools > 0
+          ? `本轮共执行 ${totalTools} 步`
+          : "等待当前会话开始执行";
+
+      return {
+        hasPlan: false,
+        isActive,
+        elapsedMs,
+        total: null,
+        done: doneTools,
+        inProgress: runningTools,
+        remaining: runningTools,
+        percent: null,
+        etaText: isActive ? "待拆清单" : "—",
+        etaSub: isActive ? "暂无总步数" : "预计剩余",
+        etaState: "none",
+        summaryLine,
+        doneMetricVal: `${doneTools} 步`,
+        doneMetricLabel: "已执行步数",
+        remainMetricVal: runningTools > 0 ? `${runningTools} 步进行中` : "—",
+        remainMetricLabel: "剩余步数（无清单）",
+      };
+    }
 
     function formatDurationShort(ms) {
       const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -1430,6 +1706,24 @@ table[data-dfr-table="1"] code {
       );
     }
 
+    function detectCurrentPageSessionId() {
+      if (typeof window === "undefined") return "";
+      try {
+        const href = `${window.location.pathname || ""} ${window.location.search || ""} ${window.location.hash || ""}`;
+        const m = href.match(/session-[0-9a-f]{8}-[0-9a-f-]{12,}/i) || href.match(/session-[a-z0-9_-]{8,}/i);
+        if (m && m[0]) return m[0];
+        const params = new URLSearchParams(window.location.search || "");
+        const qSid = params.get("sessionId") || params.get("session");
+        if (qSid && qSid.trim()) return qSid.trim();
+      } catch {}
+      try {
+        const el = document.querySelector("[data-session-id]");
+        const attr = el?.getAttribute?.("data-session-id");
+        if (attr && attr.trim()) return attr.trim();
+      } catch {}
+      return "";
+    }
+
     function createDshLiveMonitorComponent() {
       const React = resolveReact();
       if (!React || typeof React.createElement !== "function") return null;
@@ -1437,19 +1731,47 @@ table[data-dfr-table="1"] code {
       const h = React.createElement;
 
       return function DshLiveMonitorPanel(props) {
-        const boundSessionId = props?.scope?.sessionId || props?.sessionId || "";
+        const propSessionId = props?.scope?.sessionId || props?.sessionId || "";
         const visible = props?.visible !== false;
-        const [selectedSessionId, setSelectedSessionId] = useState(boundSessionId);
+        const [pageSessionId, setPageSessionId] = useState(() => propSessionId || detectCurrentPageSessionId());
+        const [selectedSessionId, setSelectedSessionId] = useState(() => propSessionId || detectCurrentPageSessionId());
         const [payload, setPayload] = useState(null);
         const [nowTs, setNowTs] = useState(() => Date.now());
         const [connState, setConnState] = useState("connecting");
         const esRef = useRef(null);
 
         useEffect(() => {
-          if (boundSessionId) setSelectedSessionId(boundSessionId);
-        }, [boundSessionId]);
+          if (propSessionId) {
+            setPageSessionId(propSessionId);
+            setSelectedSessionId(propSessionId);
+          }
+        }, [propSessionId]);
 
-        const effectiveSessionId = selectedSessionId || boundSessionId || "";
+        useEffect(() => {
+          if (!visible) return undefined;
+          const syncFromUrl = () => {
+            const next = propSessionId || detectCurrentPageSessionId();
+            if (!next) return;
+            setPageSessionId((prev) => {
+              if (prev !== next) {
+                setSelectedSessionId(next);
+                return next;
+              }
+              return prev;
+            });
+          };
+          syncFromUrl();
+          window.addEventListener("popstate", syncFromUrl);
+          window.addEventListener("hashchange", syncFromUrl);
+          const urlPoll = setInterval(syncFromUrl, 800);
+          return () => {
+            window.removeEventListener("popstate", syncFromUrl);
+            window.removeEventListener("hashchange", syncFromUrl);
+            clearInterval(urlPoll);
+          };
+        }, [visible, propSessionId]);
+
+        const effectiveSessionId = selectedSessionId || pageSessionId || propSessionId || "";
 
         const fetchOnce = useCallback(async () => {
           try {
@@ -1516,16 +1838,8 @@ table[data-dfr-table="1"] code {
           return () => clearInterval(timer);
         }, [visible, isActive]);
 
-        const elapsedMs =
-          isActive && current?.turnStartedAt
-            ? Math.max(0, nowTs - current.turnStartedAt)
-            : current?.lastEventAt && current?.turnStartedAt && current.lastEventAt >= current.turnStartedAt
-              ? current.lastEventAt - current.turnStartedAt
-              : 0;
-
+        const pv = computeLiveProgressView(current, nowTs);
         const todos = Array.isArray(current?.todos) ? current.todos : [];
-        const doneTodos = todos.filter((t) => t.status === "done").length;
-        const todoPct = todos.length > 0 ? Math.round((doneTodos / todos.length) * 100) : 0;
         const subagents = Array.isArray(current?.subagents) ? current.subagents : [];
         const steps = Array.isArray(current?.steps) ? current.steps : [];
 
@@ -1539,11 +1853,19 @@ table[data-dfr-table="1"] code {
           : isError
             ? "dfr-live-badge dfr-live-badge--error"
             : "dfr-live-badge";
+        const etaPillClass =
+          pv.etaState === "counting"
+            ? "dfr-live-eta-pill dfr-live-eta-pill--counting"
+            : pv.etaState === "overtime"
+              ? "dfr-live-eta-pill dfr-live-eta-pill--overtime"
+              : pv.etaState === "done"
+                ? "dfr-live-eta-pill dfr-live-eta-pill--done"
+                : "dfr-live-eta-pill";
 
         return h(
           "div",
           { className: "dfr-live-root" },
-          // Card 1: Session header & live status
+          // Card 1: Session header, progress bar, countdown & 4-grid metrics
           h(
             "div",
             { className: "dfr-live-card" },
@@ -1588,12 +1910,44 @@ table[data-dfr-table="1"] code {
                 h("span", { className: dotClass }),
                 h("span", null, current?.phaseLabel || (connState === "offline" ? "未连接" : "空闲")),
               ),
-              h(
-                "span",
-                { className: "dfr-live-sub" },
-                elapsedMs > 0 ? `本轮 ${formatDurationShort(elapsedMs)}` : connState === "live" ? "实时同步中" : "连接中…",
-              ),
+              pv.etaState !== "none"
+                ? h(
+                    "span",
+                    { className: etaPillClass, title: pv.etaSub },
+                    pv.etaState === "counting"
+                      ? `剩 ${pv.etaText}`
+                      : pv.etaState === "overtime"
+                        ? `收尾 ${pv.etaText}`
+                        : pv.etaText,
+                  )
+                : h(
+                    "span",
+                    { className: "dfr-live-sub" },
+                    pv.elapsedMs > 0 ? `已用 ${formatDurationShort(pv.elapsedMs)}` : connState === "live" ? "实时同步中" : "连接中…",
+                  ),
             ),
+            current &&
+              h(
+                "div",
+                { className: "dfr-live-progress-wrap" },
+                h(
+                  "div",
+                  { className: "dfr-live-progress-head" },
+                  h("span", { className: "dfr-live-progress-summary" }, pv.summaryLine),
+                  pv.hasPlan
+                    ? h("span", { className: "dfr-live-progress-pct" }, `${pv.percent}%`)
+                    : h("span", { className: "dfr-live-sub" }, pv.elapsedMs > 0 ? `已用 ${formatDurationShort(pv.elapsedMs)}` : ""),
+                ),
+                h(
+                  "div",
+                  { className: "dfr-live-bar-track" },
+                  pv.hasPlan
+                    ? h("div", { className: "dfr-live-bar-fill", style: { width: `${pv.percent}%` } })
+                    : pv.isActive
+                      ? h("div", { className: "dfr-live-bar-fill dfr-live-bar-fill--indeterminate" })
+                      : h("div", { className: "dfr-live-bar-fill", style: { width: pv.done > 0 ? "100%" : "0%" } }),
+                ),
+              ),
             current &&
               h(
                 "div",
@@ -1601,20 +1955,37 @@ table[data-dfr-table="1"] code {
                 h(
                   "div",
                   { className: "dfr-live-metric" },
-                  h("span", { className: "dfr-live-metric-val" }, String(current.stats?.totalTools ?? 0)),
-                  h("span", { className: "dfr-live-metric-label" }, "工具调用"),
+                  h("span", { className: "dfr-live-metric-val" }, pv.doneMetricVal),
+                  h("span", { className: "dfr-live-metric-label" }, pv.doneMetricLabel),
                 ),
                 h(
                   "div",
                   { className: "dfr-live-metric" },
-                  h("span", { className: "dfr-live-metric-val" }, String(current.stats?.editedFiles ?? 0)),
-                  h("span", { className: "dfr-live-metric-label" }, "改动文件"),
+                  h("span", { className: "dfr-live-metric-val" }, pv.remainMetricVal),
+                  h("span", { className: "dfr-live-metric-label" }, pv.remainMetricLabel),
+                ),
+                h(
+                  "div",
+                  {
+                    className:
+                      pv.etaState === "counting"
+                        ? "dfr-live-metric dfr-live-metric--accent"
+                        : pv.etaState === "overtime"
+                          ? "dfr-live-metric dfr-live-metric--warn"
+                          : "dfr-live-metric",
+                  },
+                  h("span", { className: "dfr-live-metric-val" }, pv.etaText),
+                  h("span", { className: "dfr-live-metric-label" }, pv.etaSub),
                 ),
                 h(
                   "div",
                   { className: "dfr-live-metric" },
-                  h("span", { className: "dfr-live-metric-val" }, String(subagents.length)),
-                  h("span", { className: "dfr-live-metric-label" }, "子助手"),
+                  h("span", { className: "dfr-live-metric-val" }, pv.elapsedMs > 0 ? formatDurationShort(pv.elapsedMs) : "0s"),
+                  h(
+                    "span",
+                    { className: "dfr-live-metric-label" },
+                    `已耗时 · 改 ${current.stats?.editedFiles ?? 0} 文件`,
+                  ),
                 ),
               ),
             isActive &&
@@ -1630,15 +2001,10 @@ table[data-dfr-table="1"] code {
               h(
                 "div",
                 { className: "dfr-live-sec-head" },
-                h("span", null, current?.goal ? `目标 · ${current.goal.title}` : "任务清单"),
-                todos.length > 0 && h("span", { className: "dfr-live-sub" }, `${doneTodos}/${todos.length} (${todoPct}%)`),
+                h("span", null, current?.goal ? `目标 · ${current.goal.title}` : pv.isEstimatedPlan ? "阶段进度（智能估步）" : "步骤清单"),
+                todos.length > 0 &&
+                  h("span", { className: "dfr-live-sub" }, `已做 ${pv.done} / 还剩 ${pv.remaining}`),
               ),
-              todos.length > 0 &&
-                h(
-                  "div",
-                  { className: "dfr-live-bar-track" },
-                  h("div", { className: "dfr-live-bar-fill", style: { width: `${todoPct}%` } }),
-                ),
               todos.length > 0 &&
                 h(
                   "div",
@@ -1659,6 +2025,7 @@ table[data-dfr-table="1"] code {
                         className: item.status === "done" ? "dfr-live-todo dfr-live-todo--done" : "dfr-live-todo",
                       },
                       h("span", { className: tDot, style: { marginTop: "5px" } }),
+                      h("span", { className: "dfr-live-todo-idx" }, `${idx + 1}/${todos.length}`),
                       h("span", null, item.title),
                     );
                   }),
@@ -1709,7 +2076,13 @@ table[data-dfr-table="1"] code {
               "div",
               { className: "dfr-live-sec-head" },
               h("span", null, "执行时间轴"),
-              h("span", { className: "dfr-live-sub" }, steps.length > 0 ? `最近 ${steps.length} 步` : "暂无工具记录"),
+              h(
+                "span",
+                { className: "dfr-live-sub" },
+                steps.length > 0
+                  ? `已完成 ${current?.stats?.doneTools ?? 0} · 进行中 ${current?.stats?.runningTools ?? 0}`
+                  : "暂无工具记录",
+              ),
             ),
             steps.length === 0
               ? h("div", { className: "dfr-live-empty" }, "当前会话开始调用读写文件或执行命令后，这里会实时同步每一步进度。")
@@ -1723,13 +2096,23 @@ table[data-dfr-table="1"] code {
                         : step.status === "error"
                           ? "dfr-live-dot dfr-live-dot--error"
                           : "dfr-live-dot dfr-live-dot--done";
+                    const liveStepElapsed =
+                      step.status === "running" && step.startedAt
+                        ? Math.max(0, nowTs - step.startedAt)
+                        : step.durationMs;
                     return h(
                       "div",
                       { key: step.callId, className: "dfr-live-step", title: `${step.actionLabel}: ${step.detail}` },
                       h("span", { className: sDot }),
+                      step.stepIndex && h("span", { className: "dfr-live-step-idx" }, `#${step.stepIndex}`),
                       h("span", { className: "dfr-live-step-tag" }, step.actionLabel),
                       h("span", { className: "dfr-live-step-detail" }, step.detail),
-                      step.durationMs > 0 && h("span", { className: "dfr-live-step-time" }, formatStepMs(step.durationMs)),
+                      liveStepElapsed > 0 &&
+                        h(
+                          "span",
+                          { className: "dfr-live-step-time" },
+                          step.status === "running" ? `跑 ${formatStepMs(liveStepElapsed)}` : formatStepMs(liveStepElapsed),
+                        ),
                       step.filePath &&
                         h(
                           "button",
@@ -1759,22 +2142,40 @@ table[data-dfr-table="1"] code {
       document.getElementById(RADAR_DRAWER_ID)?.remove();
     }
 
-    function renderLiveDrawerDom(container, data) {
+    function renderLiveDrawerDom(container, data, nowTs = Date.now(), opts = {}) {
       container.textContent = "";
       const root = document.createElement("div");
       root.className = "dfr-live-root";
       const current = data?.current || null;
+      const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
       const isActive = current?.status === "running" || current?.status === "streaming";
       const isError = current?.status === "error";
+      const pv = computeLiveProgressView(current, nowTs);
+      const todos = Array.isArray(current?.todos) ? current.todos : [];
 
       const headCard = document.createElement("div");
       headCard.className = "dfr-live-card";
       const row1 = document.createElement("div");
       row1.className = "dfr-live-row";
-      const title = document.createElement("div");
-      title.className = "dfr-live-title";
-      title.textContent = current?.title || "等待当前 DSH 会话活动";
-      row1.appendChild(title);
+      if (sessions.length > 1 && typeof opts.onSelectSession === "function") {
+        const sel = document.createElement("select");
+        sel.className = "dfr-live-select";
+        sel.title = "切换查看其他独立线程的进度";
+        for (const s of sessions) {
+          const opt = document.createElement("option");
+          opt.value = s.sessionId;
+          opt.textContent = `${s.status === "running" || s.status === "streaming" ? "● " : ""}${s.title}`;
+          sel.appendChild(opt);
+        }
+        sel.value = current?.sessionId || opts.selectedSessionId || sessions[0]?.sessionId || "";
+        sel.onchange = (e) => opts.onSelectSession(e.target.value);
+        row1.appendChild(sel);
+      } else {
+        const title = document.createElement("div");
+        title.className = "dfr-live-title";
+        title.textContent = current?.title || "等待当前 DSH 线程活动";
+        row1.appendChild(title);
+      }
       headCard.appendChild(row1);
 
       const row2 = document.createElement("div");
@@ -1788,18 +2189,72 @@ table[data-dfr-table="1"] code {
       badge.appendChild(dot);
       badge.appendChild(lbl);
       row2.appendChild(badge);
+
+      const etaPill = document.createElement("span");
+      if (pv.etaState !== "none") {
+        etaPill.className =
+          pv.etaState === "counting"
+            ? "dfr-live-eta-pill dfr-live-eta-pill--counting"
+            : pv.etaState === "overtime"
+              ? "dfr-live-eta-pill dfr-live-eta-pill--overtime"
+              : "dfr-live-eta-pill dfr-live-eta-pill--done";
+        etaPill.textContent =
+          pv.etaState === "counting" ? `剩 ${pv.etaText}` : pv.etaState === "overtime" ? `收尾 ${pv.etaText}` : pv.etaText;
+      } else {
+        etaPill.className = "dfr-live-sub";
+        etaPill.textContent = pv.elapsedMs > 0 ? `已用 ${formatDurationShort(pv.elapsedMs)}` : "实时同步中";
+      }
+      row2.appendChild(etaPill);
       headCard.appendChild(row2);
 
-      if (current?.stats) {
+      if (current) {
+        const progWrap = document.createElement("div");
+        progWrap.className = "dfr-live-progress-wrap";
+        const progHead = document.createElement("div");
+        progHead.className = "dfr-live-progress-head";
+        const sumSpan = document.createElement("span");
+        sumSpan.className = "dfr-live-progress-summary";
+        sumSpan.textContent = pv.summaryLine;
+        progHead.appendChild(sumSpan);
+        if (pv.hasPlan) {
+          const pctSpan = document.createElement("span");
+          pctSpan.className = "dfr-live-progress-pct";
+          pctSpan.textContent = `${pv.percent}%`;
+          progHead.appendChild(pctSpan);
+        }
+        progWrap.appendChild(progHead);
+
+        const track = document.createElement("div");
+        track.className = "dfr-live-bar-track";
+        const fill = document.createElement("div");
+        if (pv.hasPlan) {
+          fill.className = "dfr-live-bar-fill";
+          fill.style.width = `${pv.percent}%`;
+        } else if (pv.isActive) {
+          fill.className = "dfr-live-bar-fill dfr-live-bar-fill--indeterminate";
+        } else {
+          fill.className = "dfr-live-bar-fill";
+          fill.style.width = pv.done > 0 ? "100%" : "0%";
+        }
+        track.appendChild(fill);
+        progWrap.appendChild(track);
+        headCard.appendChild(progWrap);
+
         const metrics = document.createElement("div");
         metrics.className = "dfr-live-metrics";
-        for (const [val, nameText] of [
-          [current.stats.totalTools ?? 0, "工具调用"],
-          [current.stats.editedFiles ?? 0, "改动文件"],
-          [(current.subagents || []).length, "子助手"],
-        ]) {
+        const metricRows = [
+          [pv.doneMetricVal, pv.doneMetricLabel, ""],
+          [pv.remainMetricVal, pv.remainMetricLabel, ""],
+          [
+            pv.etaText,
+            pv.etaSub,
+            pv.etaState === "counting" ? " dfr-live-metric--accent" : pv.etaState === "overtime" ? " dfr-live-metric--warn" : "",
+          ],
+          [pv.elapsedMs > 0 ? formatDurationShort(pv.elapsedMs) : "0s", `已耗时 · 改 ${current.stats?.editedFiles ?? 0} 文件`, ""],
+        ];
+        for (const [val, nameText, extraCls] of metricRows) {
           const m = document.createElement("div");
-          m.className = "dfr-live-metric";
+          m.className = `dfr-live-metric${extraCls}`;
           const v = document.createElement("span");
           v.className = "dfr-live-metric-val";
           v.textContent = String(val);
@@ -1814,16 +2269,72 @@ table[data-dfr-table="1"] code {
       }
       root.appendChild(headCard);
 
+      if (current?.goal || todos.length > 0) {
+        const todoCard = document.createElement("div");
+        todoCard.className = "dfr-live-card";
+        const tHead = document.createElement("div");
+        tHead.className = "dfr-live-sec-head";
+        const tTitle = document.createElement("span");
+        tTitle.textContent = current?.goal ? `目标 · ${current.goal.title}` : pv.isEstimatedPlan ? "阶段进度（智能估步）" : "步骤清单";
+        tHead.appendChild(tTitle);
+        if (todos.length > 0) {
+          const tSub = document.createElement("span");
+          tSub.className = "dfr-live-sub";
+          tSub.textContent = `已做 ${pv.done} / 还剩 ${pv.remaining}`;
+          tHead.appendChild(tSub);
+        }
+        todoCard.appendChild(tHead);
+
+        if (todos.length > 0) {
+          const tList = document.createElement("div");
+          tList.className = "dfr-live-list";
+          todos.forEach((item, idx) => {
+            const row = document.createElement("div");
+            row.className = item.status === "done" ? "dfr-live-todo dfr-live-todo--done" : "dfr-live-todo";
+            const tDot = document.createElement("span");
+            tDot.className =
+              item.status === "done"
+                ? "dfr-live-dot dfr-live-dot--done"
+                : item.status === "in_progress"
+                  ? "dfr-live-dot dfr-live-dot--active"
+                  : item.status === "failed"
+                    ? "dfr-live-dot dfr-live-dot--error"
+                    : "dfr-live-dot";
+            tDot.style.marginTop = "5px";
+            const idxSpan = document.createElement("span");
+            idxSpan.className = "dfr-live-todo-idx";
+            idxSpan.textContent = `${idx + 1}/${todos.length}`;
+            const textSpan = document.createElement("span");
+            textSpan.textContent = item.title;
+            row.appendChild(tDot);
+            row.appendChild(idxSpan);
+            row.appendChild(textSpan);
+            tList.appendChild(row);
+          });
+          todoCard.appendChild(tList);
+        }
+        root.appendChild(todoCard);
+      }
+
       const stepsCard = document.createElement("div");
       stepsCard.className = "dfr-live-card";
       const secHead = document.createElement("div");
       secHead.className = "dfr-live-sec-head";
-      secHead.innerHTML = `<span>执行时间轴</span><span class="dfr-live-sub">${(current?.steps || []).length > 0 ? `最近 ${current.steps.length} 步` : "暂无工具记录"}</span>`;
+      const secTitle = document.createElement("span");
+      secTitle.textContent = "执行时间轴";
+      const secSub = document.createElement("span");
+      secSub.className = "dfr-live-sub";
+      const steps = Array.isArray(current?.steps) ? current.steps : [];
+      secSub.textContent =
+        steps.length > 0
+          ? `已完成 ${current?.stats?.doneTools ?? 0} · 进行中 ${current?.stats?.runningTools ?? 0}`
+          : "暂无工具记录";
+      secHead.appendChild(secTitle);
+      secHead.appendChild(secSub);
       stepsCard.appendChild(secHead);
 
       const list = document.createElement("div");
       list.className = "dfr-live-list";
-      const steps = Array.isArray(current?.steps) ? current.steps : [];
       if (steps.length === 0) {
         const empty = document.createElement("div");
         empty.className = "dfr-live-empty";
@@ -1835,19 +2346,29 @@ table[data-dfr-table="1"] code {
           item.className = "dfr-live-step";
           const sDot = document.createElement("span");
           sDot.className = step.status === "running" ? "dfr-live-dot dfr-live-dot--active" : step.status === "error" ? "dfr-live-dot dfr-live-dot--error" : "dfr-live-dot dfr-live-dot--done";
+          item.appendChild(sDot);
+          if (step.stepIndex) {
+            const idxEl = document.createElement("span");
+            idxEl.className = "dfr-live-step-idx";
+            idxEl.textContent = `#${step.stepIndex}`;
+            item.appendChild(idxEl);
+          }
           const tag = document.createElement("span");
           tag.className = "dfr-live-step-tag";
           tag.textContent = step.actionLabel;
           const detail = document.createElement("span");
           detail.className = "dfr-live-step-detail";
           detail.textContent = step.detail;
-          item.appendChild(sDot);
           item.appendChild(tag);
           item.appendChild(detail);
-          if (step.durationMs > 0) {
+          const liveStepElapsed =
+            step.status === "running" && step.startedAt
+              ? Math.max(0, nowTs - step.startedAt)
+              : step.durationMs;
+          if (liveStepElapsed > 0) {
             const tm = document.createElement("span");
             tm.className = "dfr-live-step-time";
-            tm.textContent = formatStepMs(step.durationMs);
+            tm.textContent = step.status === "running" ? `跑 ${formatStepMs(liveStepElapsed)}` : formatStepMs(liveStepElapsed);
             item.appendChild(tm);
           }
           if (step.filePath) {
@@ -1885,11 +2406,56 @@ table[data-dfr-table="1"] code {
       const body = document.createElement("div");
       body.className = "dfr-drawer-body";
 
+      let latestData = null;
+      let pageSid = detectCurrentPageSessionId();
+      let selectedSid = pageSid;
+      let es = null;
+
+      const renderLatest = () => {
+        if (latestData) {
+          renderLiveDrawerDom(body, latestData, Date.now(), {
+            selectedSessionId: selectedSid,
+            onSelectSession: (nextSid) => {
+              if (!nextSid || nextSid === selectedSid) return;
+              selectedSid = nextSid;
+              connectStream();
+            },
+          });
+        }
+      };
+
       const fetchAndRender = async () => {
         try {
-          const res = await fetch(`${getApiOrigin()}/plugins/finder-reveal/live`, { cache: "no-store" });
+          const q = selectedSid ? `?sessionId=${encodeURIComponent(selectedSid)}` : "";
+          const res = await fetch(`${getApiOrigin()}/plugins/finder-reveal/live${q}`, { cache: "no-store" });
           const data = await res.json();
-          if (data && data.ok) renderLiveDrawerDom(body, data);
+          if (data && data.ok) {
+            latestData = data;
+            renderLatest();
+          }
+        } catch {}
+      };
+
+      const connectStream = () => {
+        if (es) {
+          try {
+            es.close();
+          } catch {}
+          es = null;
+        }
+        void fetchAndRender();
+        try {
+          const q = selectedSid ? `?sessionId=${encodeURIComponent(selectedSid)}` : "";
+          es = new EventSource(`${getApiOrigin()}/plugins/finder-reveal/live/stream${q}`);
+          es.addEventListener("snapshot", (ev) => {
+            try {
+              const parsed = JSON.parse(ev.data);
+              if (parsed && parsed.ok) {
+                latestData = parsed;
+                renderLatest();
+              }
+            } catch {}
+          });
         } catch {}
       };
 
@@ -1913,18 +2479,23 @@ table[data-dfr-table="1"] code {
       drawer.appendChild(body);
       document.body.appendChild(drawer);
 
-      void fetchAndRender();
-      let es = null;
-      try {
-        es = new EventSource(`${getApiOrigin()}/plugins/finder-reveal/live/stream`);
-        es.addEventListener("snapshot", (ev) => {
-          try {
-            const parsed = JSON.parse(ev.data);
-            if (parsed && parsed.ok) renderLiveDrawerDom(body, parsed);
-          } catch {}
-        });
-      } catch {}
+      connectStream();
+      const tickTimer = setInterval(() => {
+        const curPageSid = detectCurrentPageSessionId();
+        if (curPageSid && curPageSid !== pageSid) {
+          pageSid = curPageSid;
+          selectedSid = curPageSid;
+          connectStream();
+          return;
+        }
+        const st = latestData?.current?.status;
+        if (st === "running" || st === "streaming") {
+          renderLatest();
+        }
+      }, 1000);
+
       activeDrawerCleanup = () => {
+        clearInterval(tickTimer);
         if (es) {
           try {
             es.close();
@@ -1939,6 +2510,294 @@ table[data-dfr-table="1"] code {
       } else {
         openTaskRadarDrawer();
       }
+    }
+
+    function isElementEffectivelyVisible(el) {
+      if (!el || el.hidden) return false;
+      try {
+        if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+          const style = window.getComputedStyle(el);
+          if (style.display === "none" || style.visibility === "hidden") return false;
+        }
+      } catch {}
+      if (typeof el.getBoundingClientRect === "function") {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 && rect.height <= 0) return false;
+      }
+      return true;
+    }
+
+    /**
+     * Self-heal stale `data-lc-surface` left on `[data-conversation-scroll]` by `dsh-context`,
+     * whose CSS hides `[data-composer-seat]` with `display: none`.
+     * Only removes the attribute when no visible dsh-context view (`.lc-root` / `.lc-fleet`) exists inside.
+     */
+    function healStaleContextSurface(doc) {
+      const rootDoc = doc ?? (typeof document !== "undefined" ? document : null);
+      if (!rootDoc || typeof rootDoc.querySelectorAll !== "function") return 0;
+      const marked = rootDoc.querySelectorAll("[data-conversation-scroll][data-lc-surface]");
+      let healed = 0;
+      for (const scroller of marked) {
+        const surfaces = scroller.querySelectorAll(".lc-root, .lc-fleet");
+        let hasVisibleSurface = false;
+        for (const el of surfaces) {
+          if (isElementEffectivelyVisible(el)) {
+            hasVisibleSurface = true;
+            break;
+          }
+        }
+        if (!hasVisibleSurface) {
+          scroller.removeAttribute("data-lc-surface");
+          healed += 1;
+        }
+      }
+      return healed;
+    }
+
+    const recentClientErrors = [];
+    function recordClientError(kind, msg, stack) {
+      recentClientErrors.push({
+        ts: new Date().toISOString(),
+        kind,
+        msg: String(msg || "").slice(0, 240),
+        stack: String(stack || "").slice(0, 300),
+      });
+      if (recentClientErrors.length > 5) recentClientErrors.shift();
+    }
+
+    function readElemAttrs(el) {
+      if (!el || !el.attributes) return {};
+      const out = {};
+      for (const a of Array.from(el.attributes)) {
+        if (a.name.startsWith("data-") || a.name === "class" || a.name === "id" || a.name === "hidden") {
+          out[a.name] = String(a.value || "").slice(0, 140);
+        }
+      }
+      return out;
+    }
+
+    function roundRect(el) {
+      if (!el || typeof el.getBoundingClientRect !== "function") return null;
+      const r = el.getBoundingClientRect();
+      return {
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        left: Math.round(r.left),
+        right: Math.round(r.right),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      };
+    }
+
+    function inspectComposerHealth(doc) {
+      const rootDoc = doc ?? (typeof document !== "undefined" ? document : null);
+      if (!rootDoc || typeof rootDoc.querySelector !== "function") {
+        return { inConversation: false, missing: false, missingReason: null };
+      }
+      const winH = typeof window !== "undefined" && Number.isFinite(window.innerHeight) ? window.innerHeight : 900;
+      const winW = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1440;
+      const contentEl = rootDoc.querySelector("[data-conversation-content]");
+      const scrollEl = rootDoc.querySelector("[data-conversation-scroll]");
+      if (!contentEl && !scrollEl) {
+        return { inConversation: false, missing: false, missingReason: null };
+      }
+
+      const rootPhaseEl = contentEl?.closest?.("[data-phase]") ?? rootDoc.querySelector("[data-phase]");
+      const seatEl = (scrollEl ?? rootDoc).querySelector("[data-composer-seat]");
+      const cardEl = (seatEl ?? rootDoc).querySelector("[data-composer-card]");
+      const slotErrorEls = Array.from(rootDoc.querySelectorAll("[data-slot-error]"));
+      const slotErrors = slotErrorEls.map((el) => el.getAttribute("data-slot-error") || "unknown");
+
+      const approvalOrQuestionEl = rootDoc.querySelector(
+        "[data-approval-key], [data-plan-review-key], [data-question-card], [data-conversation-composer-overlay]",
+      );
+      const hasApprovalOrQuestion = Boolean(approvalOrQuestionEl && isElementEffectivelyVisible(approvalOrQuestionEl));
+
+      const contextSurfaces = Array.from((scrollEl ?? rootDoc).querySelectorAll(".lc-root, .lc-fleet"));
+      const hasVisibleContextView = contextSurfaces.some((el) => isElementEffectivelyVisible(el));
+
+      const getStyle = (el) => {
+        if (!el || typeof window === "undefined" || typeof window.getComputedStyle !== "function") return null;
+        try {
+          const s = window.getComputedStyle(el);
+          return {
+            display: s.display,
+            visibility: s.visibility,
+            opacity: s.opacity,
+            position: s.position,
+            bottom: s.bottom,
+            overflowY: s.overflowY,
+            zIndex: s.zIndex,
+            transform: s.transform,
+          };
+        } catch {
+          return null;
+        }
+      };
+
+      const seatStyle = getStyle(seatEl);
+      const seatRect = roundRect(seatEl);
+      const cardRect = roundRect(cardEl);
+      const scrollStyle = getStyle(scrollEl);
+
+      let inputFound = false;
+      if (seatEl && typeof seatEl.querySelectorAll === "function") {
+        const inputs = Array.from(
+          seatEl.querySelectorAll('[data-composer-input], textarea, [role="textbox"][contenteditable="true"], [contenteditable="true"]'),
+        );
+        inputFound = inputs.some((el) => isElementEffectivelyVisible(el));
+      }
+
+      let missingReason = null;
+      if (!hasApprovalOrQuestion && !hasVisibleContextView) {
+        if (!seatEl) {
+          missingReason = "seat-absent";
+        } else if (seatStyle && (seatStyle.display === "none" || seatStyle.visibility === "hidden" || seatStyle.opacity === "0")) {
+          missingReason = `seat-hidden:${seatStyle.display}/${seatStyle.visibility}/${seatStyle.opacity}`;
+        } else if (seatRect && (seatRect.height <= 4 || seatRect.width <= 4)) {
+          missingReason = `seat-zero-size:${seatRect.width}x${seatRect.height}`;
+        } else if (seatRect && (seatRect.top >= winH - 2 || seatRect.bottom <= 2)) {
+          missingReason = `seat-offscreen:top=${seatRect.top},bottom=${seatRect.bottom},winH=${winH}`;
+        } else if (slotErrors.some((s) => s.includes("composer") || s.includes("input"))) {
+          missingReason = `slot-error:${slotErrors.join(",")}`;
+        } else if (!cardEl && !inputFound) {
+          missingReason = "card-and-input-absent";
+        }
+      }
+
+      return {
+        inConversation: true,
+        missing: Boolean(missingReason),
+        missingReason,
+        viewport: { width: winW, height: winH },
+        phase: rootPhaseEl?.getAttribute?.("data-phase") ?? null,
+        contentPhase: contentEl?.getAttribute?.("data-content-phase") ?? null,
+        sessionId: contentEl?.getAttribute?.("data-conversation-session") ?? null,
+        scrollAttrs: readElemAttrs(scrollEl),
+        scrollMetrics: scrollEl
+          ? {
+              scrollTop: Math.round(scrollEl.scrollTop || 0),
+              scrollHeight: Math.round(scrollEl.scrollHeight || 0),
+              clientHeight: Math.round(scrollEl.clientHeight || 0),
+              overflowY: scrollStyle?.overflowY ?? null,
+            }
+          : null,
+        seatPresent: Boolean(seatEl),
+        seatAttrs: readElemAttrs(seatEl),
+        seatRect,
+        seatStyle,
+        seatChildCount: seatEl?.children?.length ?? 0,
+        seatFirstChild: seatEl?.firstElementChild
+          ? {
+              tag: seatEl.firstElementChild.tagName,
+              attrs: readElemAttrs(seatEl.firstElementChild),
+            }
+          : null,
+        seatTextPreview: String(seatEl?.textContent || "").trim().slice(0, 80),
+        cardPresent: Boolean(cardEl),
+        cardRect,
+        inputFound,
+        slotErrors,
+        hasApprovalOrQuestion,
+        hasVisibleContextView,
+        recentErrors: recentClientErrors.slice(),
+      };
+    }
+
+    function postComposerBlackbox(event, snapshot, extra) {
+      try {
+        fetch(`${getApiOrigin()}/plugins/finder-reveal/diag/composer`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event, snapshot, ...(extra ? { extra } : {}) }),
+        }).catch(() => {});
+      } catch {}
+    }
+
+    function dismissRescueButton() {
+      document.getElementById(RESCUE_BTN_ID)?.remove();
+    }
+
+    function attemptComposerRescue() {
+      const before = inspectComposerHealth(document);
+      const actions = [];
+      const healedSurface = healStaleContextSurface(document);
+      if (healedSurface > 0) actions.push(`cleared-data-lc-surface:${healedSurface}`);
+
+      const seatEl = document.querySelector("[data-composer-seat]");
+      if (seatEl) {
+        if (seatEl.style.display === "none") {
+          seatEl.style.display = "";
+          actions.push("reset-seat-inline-display");
+        }
+        if (seatEl.style.visibility === "hidden") {
+          seatEl.style.visibility = "";
+          actions.push("reset-seat-inline-visibility");
+        }
+        if (seatEl.style.opacity === "0") {
+          seatEl.style.opacity = "";
+          actions.push("reset-seat-inline-opacity");
+        }
+        try {
+          seatEl.scrollIntoView({ block: "end", behavior: "instant" });
+          actions.push("scroll-seat-into-view");
+        } catch {}
+      }
+      const scrollEl = document.querySelector("[data-conversation-scroll]");
+      if (scrollEl && before.missingReason?.startsWith("seat-offscreen")) {
+        try {
+          scrollEl.scrollTop = scrollEl.scrollHeight;
+          actions.push("scroll-container-to-bottom");
+        } catch {}
+      }
+
+      const after = inspectComposerHealth(document);
+      postComposerBlackbox("manual-rescue", before, { actions, recovered: !after.missing, afterReason: after.missingReason });
+      if (!after.missing) {
+        dismissRescueButton();
+        showToast("已唤回输入框，并记录黑匣子现场日志");
+      } else {
+        showToast(`已记录黑匣子现场（${after.missingReason || "未知原因"}），可点右侧“刷新界面”恢复`);
+      }
+    }
+
+    function syncRescueButton(missing, snapshot) {
+      const existing = document.getElementById(RESCUE_BTN_ID);
+      if (!missing) {
+        if (existing) existing.remove();
+        return;
+      }
+      if (existing) {
+        const label = existing.querySelector("[data-dfr-rescue-label]");
+        if (label) label.textContent = `输入框异常(${snapshot?.missingReason || "missing"})`;
+        return;
+      }
+      if (!document.body) return;
+      const wrap = document.createElement("div");
+      wrap.id = RESCUE_BTN_ID;
+
+      const text = document.createElement("span");
+      text.setAttribute("data-dfr-rescue-label", "1");
+      text.textContent = `输入框异常(${snapshot?.missingReason || "missing"})`;
+
+      const rescueBtn = document.createElement("button");
+      rescueBtn.type = "button";
+      rescueBtn.textContent = "记录并唤回";
+      rescueBtn.addEventListener("click", () => attemptComposerRescue());
+
+      const reloadBtn = document.createElement("button");
+      reloadBtn.type = "button";
+      reloadBtn.className = "dfr-rescue-reload";
+      reloadBtn.textContent = "刷新界面";
+      reloadBtn.addEventListener("click", () => {
+        postComposerBlackbox("manual-reload", inspectComposerHealth(document));
+        setTimeout(() => window.location.reload(), 120);
+      });
+
+      wrap.appendChild(text);
+      wrap.appendChild(rescueBtn);
+      wrap.appendChild(reloadBtn);
+      document.body.appendChild(wrap);
     }
 
     function apply(ctx) {
@@ -2014,16 +2873,45 @@ table[data-dfr-table="1"] code {
           if (menu && !menu.contains(e.target)) dismissMenu();
         };
 
+        const resolveClickableFilePath = (target) => {
+          const el = target instanceof Element ? target : target?.parentElement;
+          if (!el) return null;
+          // Never hijack clicks inside our own menu / preview modal / live drawer.
+          if (el.closest(`#${MENU_ID}, #${MODAL_ID}, #${RADAR_DRAWER_ID}`)) return null;
+          const anchor = el.closest("a[href], [data-path], [data-file-path], [data-filepath]");
+          if (!anchor) return null;
+          const rawCandidates = [
+            anchor.getAttribute("href"),
+            anchor.getAttribute("data-path"),
+            anchor.getAttribute("data-file-path"),
+            anchor.getAttribute("data-filepath"),
+            anchor.getAttribute("title"),
+          ];
+          for (const raw of rawCandidates) {
+            if (!raw) continue;
+            const p = cleanCandidatePath(raw);
+            if (p && HAS_FILE_EXT_RE.test(p)) return p;
+          }
+          return null;
+        };
+
         const onClick = (e) => {
           if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-          const anchor = e.target instanceof Element ? e.target.closest("a[href]") : null;
-          if (!anchor) return;
-          const href = anchor.getAttribute("href") || "";
-          const filePath = cleanCandidatePath(href);
-          if (!filePath || !previewKindOf(filePath)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          showPreviewModal(filePath);
+          const filePath = resolveClickableFilePath(e.target);
+          if (!filePath) return;
+          if (previewKindOf(filePath)) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+            showPreviewModal(filePath);
+            return;
+          }
+          if (EXTERNAL_DOC_EXT_RE.test(filePath)) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+            void openPath(filePath, false, { expectFile: true });
+          }
         };
 
         const onKeyDown = (e) => {
@@ -2035,6 +2923,7 @@ table[data-dfr-table="1"] code {
         };
 
         let tableTimer = null;
+        let healTimer = null;
         const scheduleEnhanceTables = () => {
           if (tableTimer) clearTimeout(tableTimer);
           tableTimer = setTimeout(() => {
@@ -2042,19 +2931,72 @@ table[data-dfr-table="1"] code {
             enhanceMarkdownTables();
           }, 180);
         };
+        const scheduleHealSurface = () => {
+          if (healTimer) clearTimeout(healTimer);
+          healTimer = setTimeout(() => {
+            healTimer = null;
+            healStaleContextSurface(document);
+          }, 120);
+        };
         scheduleEnhanceTables();
+        healStaleContextSurface(document);
+        let consecutiveMissing = 0;
+        let lastAutoReportAt = 0;
+        const runComposerWatchdog = () => {
+          healStaleContextSurface(document);
+          const health = inspectComposerHealth(document);
+          if (health.missing) {
+            consecutiveMissing += 1;
+            if (consecutiveMissing >= 2) {
+              const now = Date.now();
+              if (now - lastAutoReportAt > 60_000) {
+                lastAutoReportAt = now;
+                postComposerBlackbox("auto-detected-missing", health);
+              }
+              syncRescueButton(true, health);
+            }
+          } else {
+            if (consecutiveMissing >= 2) {
+              postComposerBlackbox("auto-recovered", health);
+            }
+            consecutiveMissing = 0;
+            syncRescueButton(false, health);
+          }
+        };
+        const healInterval = setInterval(runComposerWatchdog, 1200);
+        const onWindowError = (ev) => {
+          recordClientError("error", ev?.message || ev?.error?.message, ev?.error?.stack);
+        };
+        const onUnhandledRejection = (ev) => {
+          const r = ev?.reason;
+          recordClientError("unhandledrejection", r?.message || r, r?.stack);
+        };
+        window.addEventListener("error", onWindowError);
+        window.addEventListener("unhandledrejection", onUnhandledRejection);
         const tableObserver = typeof MutationObserver !== "undefined"
           ? new MutationObserver((mutations) => {
+              let needTables = false;
+              let needHeal = false;
               for (const m of mutations) {
-                if (m.addedNodes.length > 0 || m.type === "characterData") {
-                  scheduleEnhanceTables();
-                  break;
+                if (m.type === "attributes" && m.attributeName === "data-lc-surface") {
+                  needHeal = true;
+                } else if (m.addedNodes.length > 0 || m.removedNodes.length > 0 || m.type === "characterData") {
+                  needTables = true;
+                  needHeal = true;
                 }
+                if (needTables && needHeal) break;
               }
+              if (needTables) scheduleEnhanceTables();
+              if (needHeal) scheduleHealSurface();
             })
           : null;
         if (tableObserver && document.body) {
-          tableObserver.observe(document.body, { childList: true, subtree: true });
+          tableObserver.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["data-lc-surface"],
+          });
         }
 
         document.addEventListener("click", onClick, true);
@@ -2067,7 +3009,12 @@ table[data-dfr-table="1"] code {
           dismissMenu();
           dismissPreviewModal();
           dismissTaskRadarDrawer();
+          dismissRescueButton();
           if (tableTimer) clearTimeout(tableTimer);
+          if (healTimer) clearTimeout(healTimer);
+          clearInterval(healInterval);
+          window.removeEventListener("error", onWindowError);
+          window.removeEventListener("unhandledrejection", onUnhandledRejection);
           if (tableObserver) tableObserver.disconnect();
           try {
             if (typeof disposeDockSlot === "function") disposeDockSlot();
@@ -2095,6 +3042,8 @@ table[data-dfr-table="1"] code {
     exports.apply = apply;
     exports.inject = inject;
     exports.name = name;
+    exports.healStaleContextSurface = healStaleContextSurface;
+    exports.inspectComposerHealth = inspectComposerHealth;
     return module.exports;
   },
 });
