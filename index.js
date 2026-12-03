@@ -860,7 +860,7 @@ export function buildLiveSessionSnapshot(sessionId, events = [], meta = {}) {
   };
 }
 
-function createDshLiveMonitor(ctx) {
+export function createDshLiveMonitor(ctx) {
   const cache = new Map(); // sessionId -> snapshot
   const liveStreamState = new Map(); // sessionId -> { active, kind, text, startedAt }
   const subscribers = new Set(); // Set<{ res, sessionId }>
