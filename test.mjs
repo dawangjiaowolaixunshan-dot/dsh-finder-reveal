@@ -682,3 +682,43 @@ test("inspectComposerHealth detects missing composer seat and skips when approva
   const withApproval = mod.inspectComposerHealth(makeDoc({ seatEl: null, approvalVisible: true }));
   assert.equal(withApproval.missing, false);
 });
+
+test("installComposerSlotGuard prevents permanent abdicate of composer bar and captures raw error stack", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const src = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  let modMap = null;
+  runInNewContext(src, {
+    window: {
+      __ModuleLoader__: { load: (m) => { modMap = m; } },
+    },
+  });
+  const mod = modMap.factory(() => null);
+  assert.equal(typeof mod.installComposerSlotGuard, "function");
+
+  const calls = [];
+  const origFn = function (key, entry, error, info) {
+    calls.push({ key, info });
+  };
+  const mockSlots = { _core: { reportEntryError: origFn } };
+  const reported = [];
+
+  const dispose = mod.installComposerSlotGuard(mockSlots, (d) => reported.push(d));
+  const boom = new TypeError("Cannot read properties of undefined (reading 'some')");
+  mockSlots._core.reportEntryError("conversation.composer.bar", { id: "bar" }, boom, { abdicate: true });
+  mockSlots._core.reportEntryError("sidebar.tab", { id: "tab" }, boom, { abdicate: true });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].key, "conversation.composer.bar");
+  assert.equal(calls[0].info.abdicate, false);
+  assert.equal(calls[1].key, "sidebar.tab");
+  assert.equal(calls[1].info.abdicate, true);
+  assert.equal(reported.length, 1);
+  assert.equal(reported[0].errorName, "TypeError");
+  assert.ok(reported[0].errorMessage.includes("reading 'some'"));
+  assert.ok(typeof reported[0].errorStack === "string" && reported[0].errorStack.length > 0);
+  assert.equal(reported[0].originalAbdicate, true);
+
+  dispose();
+  assert.equal(mockSlots._core.reportEntryError, origFn);
+});

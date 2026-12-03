@@ -2864,6 +2864,46 @@ table[data-dfr-table="1"] code {
       document.body.appendChild(wrap);
     }
 
+    /**
+     * Guard DSH's SlotCore.reportEntryError so a transient render error in
+     * `conversation.composer.bar` does not permanently abdicate (blacklist) the
+     * composer across every session, while capturing the raw Error stack directly.
+     */
+    function installComposerSlotGuard(slots, onErrorReport) {
+      const core = slots?._core;
+      if (!core || typeof core.reportEntryError !== "function") {
+        return () => {};
+      }
+      const origReportEntryError = core.reportEntryError;
+      const guardedReportEntryError = function (key, entry, error, info) {
+        let nextInfo = info;
+        if (key === "conversation.composer.bar" || key === "conversation.composer") {
+          try {
+            const errName = error instanceof Error ? error.name : error?.name || null;
+            const errMsg = error instanceof Error ? error.message : String(error?.message ?? error ?? "");
+            const errStack = String(error?.stack || "").slice(0, 1600) || null;
+            if (typeof onErrorReport === "function") {
+              onErrorReport({
+                key,
+                errorName: errName,
+                errorMessage: errMsg.slice(0, 400),
+                errorStack: errStack,
+                originalAbdicate: Boolean(info?.abdicate),
+              });
+            }
+          } catch {}
+          nextInfo = info && typeof info === "object" ? { ...info, abdicate: false } : { abdicate: false };
+        }
+        return origReportEntryError.call(this, key, entry, error, nextInfo);
+      };
+      core.reportEntryError = guardedReportEntryError;
+      return () => {
+        if (core.reportEntryError === guardedReportEntryError) {
+          core.reportEntryError = origReportEntryError;
+        }
+      };
+    }
+
     function apply(ctx) {
       if (typeof document === "undefined") return;
       const install = () => {
@@ -2875,6 +2915,10 @@ table[data-dfr-table="1"] code {
         }
 
         let disposeDockSlot = null;
+        const disposeSlotGuard = installComposerSlotGuard(ctx?.slots, (detail) => {
+          recordClientError("slot-core-error", `${detail.key}: ${detail.errorName || "Error"}: ${detail.errorMessage}`, detail.errorStack);
+          postComposerBlackbox("slot-core-error", inspectComposerHealth(document), detail);
+        });
         try {
           const QuickCompactDock = createQuickDockComponent();
           if (QuickCompactDock && ctx?.slots && typeof ctx.slots.inject === "function" && typeof ctx.slots.register === "function") {
@@ -3124,6 +3168,9 @@ table[data-dfr-table="1"] code {
           }
           if (tableObserver) tableObserver.disconnect();
           try {
+            if (typeof disposeSlotGuard === "function") disposeSlotGuard();
+          } catch {}
+          try {
             if (typeof disposeDockSlot === "function") disposeDockSlot();
           } catch {}
           try {
@@ -3151,6 +3198,7 @@ table[data-dfr-table="1"] code {
     exports.name = name;
     exports.healStaleContextSurface = healStaleContextSurface;
     exports.inspectComposerHealth = inspectComposerHealth;
+    exports.installComposerSlotGuard = installComposerSlotGuard;
     return module.exports;
   },
 });
