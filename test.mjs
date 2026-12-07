@@ -409,7 +409,7 @@ test("handleOpenRequest blocks directory when reveal=0&expectFile=1 and opens do
     },
   );
   assert.equal(rDocx.json().status, 200);
-  assert.deepEqual(opened, { p: "/Users/leidai/Documents/demo/report.docx".replace("/Users/leidai/Documents/demo", "/Users/demo"), rev: false });
+  assert.deepEqual(opened, { p: "/Users/demo/report.docx", rev: false });
 });
 
 test("buildLiveSessionSnapshot unwraps agy_tool calls and estimates stage countdown when no checklist exists", () => {
@@ -507,7 +507,7 @@ test("buildLiveSessionSnapshot isolates current turn steps and derives readable 
 
   const snap = buildLiveSessionSnapshot("session-076e986a-3bb9-41e2-8518-7ce9e2ea0dc7", events, {
     title: "会话 session-",
-    cwd: "/Users/leidai/Documents/dsh调优",
+    cwd: "/Users/demo/Documents/dsh调优",
   });
   assert.equal(snap.turnCount, 2);
   // 只统计本轮任务，不把第 1 轮的 old1 混进来
@@ -520,7 +520,7 @@ test("buildLiveSessionSnapshot isolates current turn steps and derives readable 
 
   // 既无标题也无用户消息时，用项目目录名 + 去前缀短 ID
   const fallbackSnap = buildLiveSessionSnapshot("session-076e986a-3bb9-41e2-8518-7ce9e2ea0dc7", [], {
-    cwd: "/Users/leidai/Documents/dsh调优",
+    cwd: "/Users/demo/Documents/dsh调优",
   });
   assert.equal(fallbackSnap.title, "dsh调优 · 076e98");
 });
