@@ -3021,6 +3021,8 @@ table[data-dfr-table="1"] code {
       const actions = [];
       const healedSurface = healStaleContextSurface(document);
       if (healedSurface > 0) actions.push(`cleared-data-lc-surface:${healedSurface}`);
+      const revived = reviveComposerBarSlot(runtimeCtx?.slots);
+      if (revived > 0) actions.push(`revived-composer-slot:${revived}`);
 
       const seatEl = document.querySelector("[data-composer-seat]");
       if (seatEl) {
@@ -3099,41 +3101,94 @@ table[data-dfr-table="1"] code {
     }
 
     /**
+     * Revive an abdicated `conversation.composer.bar` (or `conversation.composer`)
+     * slot entry inside DSH's SlotCore so clicking "记录并唤回" can restore a
+     * blacklisted composer bar without forcing a full page reload.
+     */
+    function reviveComposerBarSlot(slots) {
+      const core = slots?._core;
+      if (!core || !core.abdicated || typeof core.abdicated.delete !== "function" || !core.records) {
+        return 0;
+      }
+      let revived = 0;
+      for (const key of ["conversation.composer.bar", "conversation.composer"]) {
+        try {
+          const rec = typeof core.records.get === "function" ? core.records.get(key) : null;
+          const entries = Array.isArray(rec?.entries) ? rec.entries : [];
+          let touched = false;
+          for (const entry of entries) {
+            if (typeof core.abdicated.has === "function" && core.abdicated.has(entry)) {
+              core.abdicated.delete(entry);
+              touched = true;
+              revived += 1;
+            }
+          }
+          if (touched && typeof core.markDirty === "function") {
+            core.markDirty(key, rec);
+          }
+        } catch {}
+      }
+      return revived;
+    }
+
+    /**
      * Guard DSH's SlotCore.reportEntryError so a transient render error in
      * `conversation.composer.bar` does not permanently abdicate (blacklist) the
      * composer across every session, while capturing the raw Error stack directly.
      */
     function installComposerSlotGuard(slots, onErrorReport) {
+      const cleanups = [];
       const core = slots?._core;
-      if (!core || typeof core.reportEntryError !== "function") {
-        return () => {};
-      }
-      const origReportEntryError = core.reportEntryError;
-      const guardedReportEntryError = function (key, entry, error, info) {
-        let nextInfo = info;
-        if (key === "conversation.composer.bar" || key === "conversation.composer") {
-          try {
-            const errName = error instanceof Error ? error.name : error?.name || null;
-            const errMsg = error instanceof Error ? error.message : String(error?.message ?? error ?? "");
-            const errStack = String(error?.stack || "").slice(0, 1600) || null;
-            if (typeof onErrorReport === "function") {
-              onErrorReport({
-                key,
-                errorName: errName,
-                errorMessage: errMsg.slice(0, 400),
-                errorStack: errStack,
-                originalAbdicate: Boolean(info?.abdicate),
-              });
-            }
-          } catch {}
-          nextInfo = info && typeof info === "object" ? { ...info, abdicate: false } : { abdicate: false };
-        }
-        return origReportEntryError.call(this, key, entry, error, nextInfo);
+      let coreWrapped = false;
+      const emitReport = (key, error, originalAbdicate) => {
+        if (typeof onErrorReport !== "function") return;
+        try {
+          const errName = error instanceof Error ? error.name : error?.name || null;
+          const errMsg = error instanceof Error ? error.message : String(error?.message ?? error ?? "");
+          const errStack = String(error?.stack || "").slice(0, 1600) || null;
+          onErrorReport({
+            key,
+            errorName: errName,
+            errorMessage: errMsg.slice(0, 400),
+            errorStack: errStack,
+            originalAbdicate: Boolean(originalAbdicate),
+          });
+        } catch {}
       };
-      core.reportEntryError = guardedReportEntryError;
+      if (core && typeof core.reportEntryError === "function") {
+        const origReportEntryError = core.reportEntryError;
+        const guardedReportEntryError = function (key, entry, error, info) {
+          let nextInfo = info;
+          if (key === "conversation.composer.bar" || key === "conversation.composer") {
+            emitReport(key, error, info?.abdicate);
+            nextInfo = info && typeof info === "object" ? { ...info, abdicate: false } : { abdicate: false };
+          }
+          return origReportEntryError.call(this, key, entry, error, nextInfo);
+        };
+        core.reportEntryError = guardedReportEntryError;
+        coreWrapped = true;
+        cleanups.push(() => {
+          if (core.reportEntryError === guardedReportEntryError) {
+            core.reportEntryError = origReportEntryError;
+          }
+        });
+      }
+      // Fallback public API listener in case `_core` is ever renamed/encapsulated.
+      if (!coreWrapped && typeof slots?.onEntryError === "function") {
+        try {
+          const off = slots.onEntryError((key, _entry, error, info) => {
+            if (key === "conversation.composer.bar" || key === "conversation.composer") {
+              emitReport(key, error, info?.abdicated);
+            }
+          });
+          if (typeof off === "function") cleanups.push(off);
+        } catch {}
+      }
       return () => {
-        if (core.reportEntryError === guardedReportEntryError) {
-          core.reportEntryError = origReportEntryError;
+        for (const fn of cleanups) {
+          try {
+            fn();
+          } catch {}
         }
       };
     }
@@ -3407,26 +3462,33 @@ table[data-dfr-table="1"] code {
           clearInterval(healInterval);
           window.removeEventListener("error", onWindowError);
           window.removeEventListener("unhandledrejection", onUnhandledRejection);
-          if (origConsoleError && console.error === wrappedConsoleError) {
-            console.error = origConsoleError;
-          }
           if (tableObserver) tableObserver.disconnect();
-          try {
-            if (typeof disposeSlotGuard === "function") disposeSlotGuard();
-          } catch {}
+          // Unregister React-managed slots first and NEVER call `.remove()` on `DOCK_ID`:
+          // `DOCK_ID` is owned by React inside `conversation.input.right` (`InputBar`);
+          // detaching it manually before SlotCore's microtask flush causes React's commit
+          // unmount `removeChild` to throw NotFoundError and crash `conversation.composer.bar`.
           try {
             if (typeof disposeDockSlot === "function") disposeDockSlot();
           } catch {}
           try {
             if (typeof disposeRadarSidebarTab === "function") disposeRadarSidebarTab();
           } catch {}
-          document.getElementById(DOCK_ID)?.remove();
           document.removeEventListener("click", onClick, true);
           document.removeEventListener("contextmenu", onContextMenu, true);
           document.removeEventListener("pointerdown", onPointerDown, true);
           document.removeEventListener("keydown", onKeyDown, true);
           window.removeEventListener("blur", dismissMenu);
           document.getElementById(STYLE_ID)?.remove();
+          // Defer tearing down error observers until after SlotCore's microtask flush so
+          // any HMR unmount error is still guarded and captured in the blackbox log.
+          setTimeout(() => {
+            if (origConsoleError && console.error === wrappedConsoleError) {
+              console.error = origConsoleError;
+            }
+            try {
+              if (typeof disposeSlotGuard === "function") disposeSlotGuard();
+            } catch {}
+          }, 0);
         };
       };
 
@@ -3443,6 +3505,7 @@ table[data-dfr-table="1"] code {
     exports.healStaleContextSurface = healStaleContextSurface;
     exports.inspectComposerHealth = inspectComposerHealth;
     exports.installComposerSlotGuard = installComposerSlotGuard;
+    exports.reviveComposerBarSlot = reviveComposerBarSlot;
     return module.exports;
   },
 });

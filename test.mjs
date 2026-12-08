@@ -764,3 +764,84 @@ test("generateThreadTopicTitle respects configured titleProvider/titleModel and 
   assert.deepEqual(called, [{ provider: "deepseek-official", model: "deepseek-flash" }]);
   assert.ok(title.length >= 3, "configured provider failure should degrade to local summary instead of calling antigravity");
 });
+
+test("HMR cleanup never removes React-managed #dsh-finder-reveal-dock DOM node", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const src = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  let modMap = null;
+  let dockRemoved = false;
+  let styleRemoved = false;
+  let slotDisposed = false;
+  const mockElements = {
+    "dsh-finder-reveal-dock": { remove: () => { dockRemoved = true; } },
+    "dsh-finder-reveal-style": { remove: () => { styleRemoved = true; } },
+  };
+  const mockDoc = {
+    head: { appendChild: () => {} },
+    body: { appendChild: () => {} },
+    createElement: () => ({ id: "", textContent: "" }),
+    getElementById: (id) => mockElements[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const mockWin = {
+    __ModuleLoader__: { load: (m) => { modMap = m; } },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    location: { origin: "http://127.0.0.1:62606", href: "http://127.0.0.1:62606/" },
+  };
+  runInNewContext(src, {
+    window: mockWin,
+    document: mockDoc,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  });
+  const mod = modMap.factory((id) => (id === "react" ? { createElement: () => null, useState: (v) => [v, () => {}], useEffect: () => {}, useCallback: (f) => f } : null));
+  let cleanupFn = null;
+  mod.apply({
+    effect: (fn) => { cleanupFn = fn(); },
+    slots: {
+      inject: (_slot, cb) => { cb(); return () => { slotDisposed = true; }; },
+      register: () => () => {},
+      _core: { reportEntryError: () => {} },
+    },
+  });
+  assert.equal(typeof cleanupFn, "function");
+  cleanupFn();
+  assert.equal(slotDisposed, true, "disposeDockSlot must run on HMR cleanup");
+  assert.equal(dockRemoved, false, "React-managed #dsh-finder-reveal-dock must NEVER be manually removed");
+  assert.equal(styleRemoved, true, "imperative style tag should still be cleaned up");
+});
+
+test("reviveComposerBarSlot clears abdicated composer bar entry and marks slot dirty", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { runInNewContext } = await import("node:vm");
+  const src = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  let modMap = null;
+  runInNewContext(src, {
+    window: { __ModuleLoader__: { load: (m) => { modMap = m; } } },
+  });
+  const mod = modMap.factory(() => null);
+  const entry = { id: "official-input-bar" };
+  const abdicated = new WeakSet([entry]);
+  const rec = { entries: [entry], version: 1 };
+  const dirtyCalls = [];
+  const slots = {
+    _core: {
+      abdicated,
+      records: new Map([["conversation.composer.bar", rec]]),
+      markDirty: (key, r) => dirtyCalls.push({ key, r }),
+    },
+  };
+  const count = mod.reviveComposerBarSlot(slots);
+  assert.equal(count, 1);
+  assert.equal(abdicated.has(entry), false);
+  assert.equal(dirtyCalls.length, 1);
+  assert.equal(dirtyCalls[0].key, "conversation.composer.bar");
+});
