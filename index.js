@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,10 +8,38 @@ export const name = "dsh-finder-reveal";
 export const inject = ["commands"];
 
 const __pluginDir = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_LOG_MAX_BYTES = 512 * 1024;
+const PLUGIN_LOG_KEEP_BYTES = 256 * 1024;
+let pluginLogWriteCount = 0;
+
+function rotatePluginLogIfNeeded(logPath) {
+  try {
+    if (!existsSync(logPath)) return;
+    const st = statSync(logPath);
+    if (st.size <= PLUGIN_LOG_MAX_BYTES) return;
+    try { copyFileSync(logPath, `${logPath}.1`); } catch {}
+    const fd = openSync(logPath, "r");
+    try {
+      const readSize = Math.min(PLUGIN_LOG_KEEP_BYTES, st.size);
+      const buf = Buffer.alloc(readSize);
+      readSync(fd, buf, 0, readSize, st.size - readSize);
+      let text = buf.toString("utf8");
+      const firstNl = text.indexOf("\n");
+      if (firstNl >= 0 && st.size > readSize) text = text.slice(firstNl + 1);
+      writeFileSync(logPath, `[${new Date().toISOString()}] [dsh-finder-reveal] log rotated (prev=${st.size}B)\n` + text, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {}
+}
+
 function writePluginLog(msg, detail) {
   try {
+    const logPath = join(__pluginDir, "runtime.log");
     const line = `[${new Date().toISOString()}] [dsh-finder-reveal] ${msg}${detail ? " " + JSON.stringify(detail) : ""}\n`;
-    appendFileSync(join(__pluginDir, "runtime.log"), line, "utf8");
+    appendFileSync(logPath, line, "utf8");
+    pluginLogWriteCount += 1;
+    if (pluginLogWriteCount % 32 === 0) rotatePluginLogIfNeeded(logPath);
   } catch {}
 }
 
@@ -1731,12 +1759,20 @@ export function apply(ctx, config = {}) {
         assistantText: snippet.assistantText,
         provider: config?.titleProvider,
         model: config?.titleModel,
+        onLog: (msg, detail) => writePluginLog(`auto-title ${msg}`, detail),
       })
         .then((topic) => {
           if (topic && topic.length >= 3) {
             try {
               titles.rename(session, topic);
               st.titledAtTurn = turn;
+              writePluginLog("auto-title renamed session", {
+                sessionId: sid,
+                turn,
+                provider: config?.titleProvider || "auto",
+                model: config?.titleModel || "auto",
+                title: topic,
+              });
             } catch {}
           }
         })

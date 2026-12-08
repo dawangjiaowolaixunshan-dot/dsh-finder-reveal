@@ -743,3 +743,24 @@ test("extractSessionDialogSnippet strips leading slash command while keeping pro
   });
   assert.equal(bareCmdOnly.userText, "");
 });
+
+test("generateThreadTopicTitle respects configured titleProvider/titleModel and falls back locally without touching antigravity", async () => {
+  const { generateThreadTopicTitle } = await import("./index.js");
+  const called = [];
+  const llm = {
+    listModels: async () => [{ provider: "antigravity", id: "gemini-4-hydrogen" }],
+    stream: async function* (opts) {
+      called.push({ provider: opts.provider, model: opts.model });
+      throw new Error("simulated deepseek timeout");
+    },
+  };
+  const title = await generateThreadTopicTitle({
+    llm,
+    provider: "deepseek-official",
+    model: "deepseek-flash",
+    userText: "帮我修复桌面端插件日志膨胀问题",
+    assistantText: "已为日志器补充 512KB 自动轮转上限。",
+  });
+  assert.deepEqual(called, [{ provider: "deepseek-official", model: "deepseek-flash" }]);
+  assert.ok(title.length >= 3, "configured provider failure should degrade to local summary instead of calling antigravity");
+});
