@@ -29,6 +29,7 @@
   "files": [
     "index.js",
     "client.js",
+    "mesh-inspect.js",
     "cordis.patch.yml",
     "assets/icon.svg",
     "README.md",
@@ -46,7 +47,7 @@
     }
   },
   "scripts": {
-    "test": "node --test ./test.mjs"
+    "test": "node --test ./test.mjs ./wave4.test.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",

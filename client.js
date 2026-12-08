@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
     const WEB_EXT_RE = /\.(?:html?|xhtml|svg)$/i;
     const VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm|mkv)$/i;
     const AUDIO_EXT_RE = /\.(?:mp3|wav|m4a|aac|ogg|flac)$/i;
+    const MODEL3D_EXT_RE = /\.(?:stl|3mf)$/i;
     const EXTERNAL_DOC_EXT_RE = /\.(?:docx?|xlsx?|xlsm|pptx?|pdf|pages|numbers|key|rtf|wps|odt|ods|odp)$/i;
     const HAS_FILE_EXT_RE = /\/[^/]+\.[a-z0-9]{1,8}$/i;
 
@@ -1042,7 +1043,13 @@ table[data-dfr-table="1"] code {
       document.getElementById(MENU_ID)?.remove();
     }
 
+    let activeModalCleanup = null;
+
     function dismissPreviewModal() {
+      if (typeof activeModalCleanup === "function") {
+        try { activeModalCleanup(); } catch {}
+        activeModalCleanup = null;
+      }
       document.getElementById(MODAL_ID)?.remove();
     }
 
@@ -1050,7 +1057,142 @@ table[data-dfr-table="1"] code {
       if (WEB_EXT_RE.test(filePath)) return "web";
       if (VIDEO_EXT_RE.test(filePath)) return "video";
       if (AUDIO_EXT_RE.test(filePath)) return "audio";
+      if (MODEL3D_EXT_RE.test(filePath)) return "model3d";
       return null;
+    }
+
+    function mountInteractive3dViewer(container, filePath, bar, mkBtn) {
+      const statusEl = document.createElement("div");
+      statusEl.style.cssText = "padding:10px 14px;font-size:12px;border-bottom:1px solid rgba(127,127,127,0.18);display:flex;gap:12px;flex-wrap:wrap;align-items:center;";
+      statusEl.textContent = "⏳ 正在解析 3D 网格与流形闭合性...";
+      container.appendChild(statusEl);
+
+      const canvas = document.createElement("canvas");
+      canvas.style.cssText = "width:100%;flex:1;min-height:420px;display:block;cursor:grab;background:#111318;";
+      container.appendChild(canvas);
+
+      let yaw = 0.65;
+      let pitch = 0.55;
+      let zoom = 1.0;
+      let tris = [];
+      let radius = 1;
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+
+      const draw = () => {
+        const dpr = window.devicePixelRatio || 1;
+        const w = Math.max(320, canvas.clientWidth || 720);
+        const h = Math.max(320, canvas.clientHeight || 520);
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+          canvas.width = Math.round(w * dpr);
+          canvas.height = Math.round(h * dpr);
+        }
+        const ctx2d = canvas.getContext("2d");
+        if (!ctx2d) return;
+        ctx2d.save();
+        ctx2d.scale(dpr, dpr);
+        ctx2d.fillStyle = "#111318";
+        ctx2d.fillRect(0, 0, w, h);
+        if (tris.length === 0) {
+          ctx2d.restore();
+          return;
+        }
+        const cy = Math.cos(yaw), sy = Math.sin(yaw);
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const scale = (Math.min(w, h) * 0.38 * zoom) / Math.max(0.001, radius);
+        const cx = w / 2, cz = h / 2;
+        const projected = [];
+        for (let i = 0; i < tris.length; i++) {
+          const t = tris[i];
+          const rot = (x, y, z) => {
+            const x1 = x * cy - y * sy;
+            const y1 = x * sy + y * cy;
+            const y2 = y1 * cp - z * sp;
+            const z2 = y1 * sp + z * cp;
+            return [x1, y2, z2];
+          };
+          const p0 = rot(t[0], t[1], t[2]);
+          const p1 = rot(t[3], t[4], t[5]);
+          const p2 = rot(t[6], t[7], t[8]);
+          const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+          const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          const len = Math.hypot(nx, ny, nz) || 1;
+          const light = Math.max(0.18, Math.min(1, Math.abs(nz / len) * 0.78 + Math.max(0, (nx + ny) / (len * 2)) * 0.25));
+          const depth = (p0[1] + p1[1] + p2[1]) / 3;
+          projected.push([
+            depth, light,
+            cx + p0[0] * scale, cz - p0[2] * scale,
+            cx + p1[0] * scale, cz - p1[2] * scale,
+            cx + p2[0] * scale, cz - p2[2] * scale,
+          ]);
+        }
+        projected.sort((a, b) => a[0] - b[0]);
+        for (let i = 0; i < projected.length; i++) {
+          const p = projected[i];
+          const shade = Math.round(70 + p[1] * 165);
+          ctx2d.fillStyle = `rgb(${Math.round(shade * 0.52)}, ${Math.round(shade * 0.78)}, ${shade})`;
+          ctx2d.beginPath();
+          ctx2d.moveTo(p[2], p[3]);
+          ctx2d.lineTo(p[4], p[5]);
+          ctx2d.lineTo(p[6], p[7]);
+          ctx2d.closePath();
+          ctx2d.fill();
+        }
+        ctx2d.restore();
+      };
+
+      const setView = (nextYaw, nextPitch) => { yaw = nextYaw; pitch = nextPitch; draw(); };
+      bar.appendChild(mkBtn("等轴测", () => setView(0.65, 0.55)));
+      bar.appendChild(mkBtn("正视", () => setView(0, 0)));
+      bar.appendChild(mkBtn("侧视", () => setView(Math.PI / 2, 0)));
+      bar.appendChild(mkBtn("顶视", () => setView(0, Math.PI / 2)));
+
+      canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.style.cursor = "grabbing"; });
+      const onMove = (e) => {
+        if (!dragging) return;
+        yaw += (e.clientX - lastX) * 0.01;
+        pitch = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, pitch + (e.clientY - lastY) * 0.01));
+        lastX = e.clientX;
+        lastY = e.clientY;
+        draw();
+      };
+      const onUp = () => { dragging = false; canvas.style.cursor = "grab"; };
+      const onWheel = (e) => {
+        e.preventDefault();
+        zoom = Math.max(0.25, Math.min(5, zoom * (e.deltaY > 0 ? 0.9 : 1.1)));
+        draw();
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+
+      fetch(`${getApiOrigin()}/plugins/finder-reveal/mesh-inspect?path=${encodeURIComponent(filePath)}`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data?.ok) {
+            statusEl.textContent = `❌ 3D 解析失败：${data?.error || "未知错误"}`;
+            return;
+          }
+          tris = Array.isArray(data.preview) ? data.preview : [];
+          const b = data.bounds || { sizeX: 0, sizeY: 0, sizeZ: 0 };
+          radius = Math.max(0.001, Math.hypot(b.sizeX, b.sizeY, b.sizeZ) / 2);
+          const seal = data.watertight
+            ? "✅ 水密闭合（Manifold OK）"
+            : `⚠️ 非闭合：开放边 ${data.openBoundaryEdges} · 非流形边 ${data.nonManifoldEdges}`;
+          const bed = data.fitsBambuH2C ? "✅ 适配 Bambu H2C" : "⚠️ 超出 H2C 打印床";
+          statusEl.textContent = `${seal} ｜ 尺寸 ${b.sizeX} × ${b.sizeY} × ${b.sizeZ} mm ｜ ${bed} ｜ 面片 ${data.triangles.toLocaleString()} ｜ 引擎：${(data.engines || []).join("/")}`;
+          draw();
+        })
+        .catch((err) => {
+          statusEl.textContent = `❌ 3D 预览加载失败：${String(err)}`;
+        });
+
+      return () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
     }
 
     function showPreviewModal(filePath) {
@@ -1067,6 +1209,10 @@ table[data-dfr-table="1"] code {
 
       const box = document.createElement("div");
       box.className = kind === "audio" ? "dfr-modal-box dfr-modal-box--audio" : "dfr-modal-box";
+      if (kind === "web" || kind === "model3d") {
+        box.style.height = "92vh";
+        box.style.maxHeight = "92vh";
+      }
 
       const bar = document.createElement("div");
       bar.className = "dfr-modal-bar";
@@ -1075,7 +1221,7 @@ table[data-dfr-table="1"] code {
       title.className = "dfr-modal-title";
       title.title = filePath;
       const baseName = filePath.split("/").filter(Boolean).pop() || filePath;
-      const icon = kind === "web" ? "🌐" : kind === "video" ? "🎬" : "🎵";
+      const icon = kind === "web" ? "🌐" : kind === "video" ? "🎬" : kind === "model3d" ? "🧊" : "🎵";
       title.textContent = `${icon} ${baseName}`;
 
       const mkBtn = (label, onClick) => {
@@ -1095,6 +1241,7 @@ table[data-dfr-table="1"] code {
       bar.appendChild(title);
 
       let mediaEl = null;
+      const modalDisposers = [];
       if (kind === "video" || kind === "audio") {
         const speeds = [0.75, 1, 1.25, 1.5, 2];
         let speedIdx = 1;
@@ -1106,17 +1253,89 @@ table[data-dfr-table="1"] code {
         bar.appendChild(speedBtn);
       }
 
-      bar.appendChild(mkBtn(kind === "web" ? "↗️ 浏览器打开" : "↗️ 默认应用打开", () => void openPath(filePath, false)));
-      bar.appendChild(mkBtn("📂 在 Finder 中显示", () => void openPath(filePath, true)));
-      bar.appendChild(mkBtn("✕ 关闭", dismissPreviewModal));
-      box.appendChild(bar);
-
       if (kind === "web") {
-        const iframe = document.createElement("iframe");
-        iframe.src = viewUrl;
-        iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups allow-modals");
-        box.appendChild(iframe);
+        let iframeEl = null;
+        let hotReloadOn = true;
+        let watchEs = null;
+        const startWatch = () => {
+          if (watchEs || typeof EventSource !== "function") return;
+          watchEs = new EventSource(`${getApiOrigin()}/plugins/finder-reveal/watch?path=${encodeURIComponent(filePath)}`);
+          watchEs.addEventListener("reload", () => {
+            if (hotReloadOn && iframeEl) {
+              iframeEl.src = `${viewUrl}&live=1&_t=${Date.now()}`;
+              showToast("🔥 检测到文件变更，画布已热刷新");
+            }
+          });
+        };
+        const stopWatch = () => {
+          if (watchEs) { try { watchEs.close(); } catch {} watchEs = null; }
+        };
+        const hotBtn = mkBtn("🔥 热重载:开", () => {
+          hotReloadOn = !hotReloadOn;
+          hotBtn.textContent = hotReloadOn ? "🔥 热重载:开" : "热重载:关";
+          if (hotReloadOn) startWatch();
+          else stopWatch();
+        });
+        bar.appendChild(hotBtn);
+        bar.appendChild(mkBtn("⬇️ 下载", () => {
+          const a = document.createElement("a");
+          a.href = `${viewUrl}&download=1`;
+          a.download = baseName;
+          a.click();
+        }));
+        bar.appendChild(mkBtn("↗️ 浏览器打开", () => void openPath(filePath, false)));
+        bar.appendChild(mkBtn("📂 在 Finder 中显示", () => void openPath(filePath, true)));
+        bar.appendChild(mkBtn("✕ 关闭", dismissPreviewModal));
+        box.appendChild(bar);
+
+        iframeEl = document.createElement("iframe");
+        iframeEl.src = `${viewUrl}&live=1`;
+        iframeEl.style.flex = "1";
+        iframeEl.style.height = "100%";
+        iframeEl.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups allow-modals");
+        box.appendChild(iframeEl);
+
+        const errBar = document.createElement("div");
+        errBar.style.cssText = "display:none;padding:8px 12px;background:rgba(220,38,38,0.16);border-top:1px solid rgba(220,38,38,0.45);font-size:12px;align-items:center;gap:10px;";
+        const errText = document.createElement("span");
+        errText.style.cssText = "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+        let lastErrPayload = null;
+        const fixBtn = mkBtn("🛠️ 一键带堆栈发给模型修复", () => {
+          if (!lastErrPayload) return;
+          const prompt = `请修复预览页面 ${filePath} 的运行时脚本错误：\n- 错误：${lastErrPayload.message}${lastErrPayload.line ? ` (第 ${lastErrPayload.line} 行)` : ""}\n${lastErrPayload.stack ? `- 堆栈：\n\`\`\`\n${lastErrPayload.stack.slice(0, 1200)}\n\`\`\`` : ""}`;
+          if (sendToComposer(prompt, { autoSubmit: false })) {
+            showToast("已将页面报错堆栈填入主输入框");
+            dismissPreviewModal();
+          }
+        });
+        errBar.appendChild(errText);
+        errBar.appendChild(fixBtn);
+        box.appendChild(errBar);
+
+        const onMsg = (ev) => {
+          const d = ev?.data;
+          if (!d || d.type !== "dfr-html-error") return;
+          lastErrPayload = d;
+          errText.textContent = `❌ 页面脚本报错：${d.message}${d.line ? ` (L${d.line})` : ""}`;
+          errBar.style.display = "flex";
+        };
+        window.addEventListener("message", onMsg);
+        startWatch();
+        modalDisposers.push(stopWatch, () => window.removeEventListener("message", onMsg));
+      } else if (kind === "model3d") {
+        const stage = document.createElement("div");
+        stage.style.cssText = "display:flex;flex-direction:column;flex:1;min-height:0;";
+        const dispose3d = mountInteractive3dViewer(stage, filePath, bar, mkBtn);
+        modalDisposers.push(dispose3d);
+        bar.appendChild(mkBtn("📂 在 Finder 中显示", () => void openPath(filePath, true)));
+        bar.appendChild(mkBtn("✕ 关闭", dismissPreviewModal));
+        box.appendChild(bar);
+        box.appendChild(stage);
       } else {
+        bar.appendChild(mkBtn("↗️ 默认应用打开", () => void openPath(filePath, false)));
+        bar.appendChild(mkBtn("📂 在 Finder 中显示", () => void openPath(filePath, true)));
+        bar.appendChild(mkBtn("✕ 关闭", dismissPreviewModal));
+        box.appendChild(bar);
         const stage = document.createElement("div");
         stage.className = "dfr-media-stage";
         mediaEl = document.createElement(kind === "video" ? "video" : "audio");
@@ -1127,6 +1346,10 @@ table[data-dfr-table="1"] code {
         stage.appendChild(mediaEl);
         box.appendChild(stage);
       }
+
+      activeModalCleanup = () => {
+        for (const fn of modalDisposers) { try { fn(); } catch {} }
+      };
 
       overlay.appendChild(box);
       document.body.appendChild(overlay);
@@ -1148,7 +1371,7 @@ table[data-dfr-table="1"] code {
         ...(kind
           ? [
               {
-                label: kind === "web" ? "🌐 直接预览网页 / 矢量图" : "▶️ 直接内置播放",
+                label: kind === "web" ? "🌐 全高热重载预览 / 纠错画布" : kind === "model3d" ? "🧊 3D 交互预览与闭合性体检" : "▶️ 直接内置播放",
                 action: () => showPreviewModal(filePath),
               },
             ]

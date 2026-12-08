@@ -3,6 +3,7 @@ import { appendFileSync, closeSync, copyFileSync, createReadStream, existsSync, 
 import { homedir } from "node:os";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inspectMeshFile } from "./mesh-inspect.js";
 
 export const name = "dsh-finder-reveal";
 export const inject = ["commands"];
@@ -300,14 +301,92 @@ export function handleViewRequest(
       return;
     }
 
-    const content = readFile(normalized);
-    res.writeHead(200, {
+    let content = readFile(normalized);
+    const wantsDownload = parsedUrl.searchParams.get("download") === "1";
+    const wantsLiveBridge = parsedUrl.searchParams.get("live") === "1" && (ext === ".html" || ext === ".htm" || ext === ".xhtml");
+    const headers = {
       "Content-Type": mime,
       "Cache-Control": "no-store",
-    });
+    };
+    if (wantsDownload) {
+      const safeName = normalized.split("/").pop() || "file.html";
+      headers["Content-Disposition"] = `attachment; filename="${safeName.replace(/["\r\n]/g, "_")}"`;
+    } else if (wantsLiveBridge) {
+      const bridgeScript = `<script data-dfr-error-bridge>(function(){if(window.__dfrErrBridge)return;window.__dfrErrBridge=1;var post=function(p){try{window.parent&&window.parent.postMessage(p,"*");}catch(e){}};window.addEventListener("error",function(e){post({type:"dfr-html-error",message:String(e.message||"Runtime error"),source:String(e.filename||""),line:Number(e.lineno||0),col:Number(e.colno||0),stack:String((e.error&&e.error.stack)||"")});});window.addEventListener("unhandledrejection",function(e){var r=e.reason;post({type:"dfr-html-error",message:String((r&&r.message)||r||"Unhandled promise rejection"),source:"",line:0,col:0,stack:String((r&&r.stack)||"")});});})();</script>`;
+      const htmlStr = Buffer.isBuffer(content) ? content.toString("utf8") : String(content);
+      content = /<head[^>]*>/i.test(htmlStr)
+        ? htmlStr.replace(/<head[^>]*>/i, (m) => `${m}\n${bridgeScript}`)
+        : `${bridgeScript}\n${htmlStr}`;
+    }
+    res.writeHead(200, headers);
     res.end(content);
   } catch (err) {
     return sendText(500, `读取失败：${String(err)}`);
+  }
+}
+
+export function handleWatchRequest(req, res, { exists = existsSync, stat = statSync } = {}) {
+  const sendText = (status, text) => {
+    res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(text);
+  };
+  if ((req.method || "GET").toUpperCase() !== "GET") return sendText(405, "仅支持 GET 请求");
+  if (!isAllowedOrigin(req)) return sendText(403, "拒绝跨站访问");
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+  } catch {
+    return sendText(400, "请求地址无效");
+  }
+  const normalized = normalizeLocalPath(parsedUrl.searchParams.get("path") || "");
+  if (!normalized || !exists(normalized)) return sendText(404, "目标文件不存在");
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+  });
+  let lastStamp = "";
+  try {
+    const st = stat(normalized);
+    lastStamp = `${st.mtimeMs}:${st.size}`;
+  } catch {}
+  res.write?.(`event: ready\ndata: ${JSON.stringify({ path: normalized, stamp: lastStamp })}\n\n`);
+  const timer = setInterval(() => {
+    try {
+      const st = stat(normalized);
+      const next = `${st.mtimeMs}:${st.size}`;
+      if (next !== lastStamp) {
+        lastStamp = next;
+        res.write?.(`event: reload\ndata: ${JSON.stringify({ stamp: next, at: Date.now() })}\n\n`);
+      }
+    } catch {}
+  }, 450);
+  timer.unref?.();
+  const cleanup = () => clearInterval(timer);
+  req.on?.("close", cleanup);
+  res.on?.("close", cleanup);
+}
+
+export function handleMeshInspectRequest(req, res, { inspect = inspectMeshFile } = {}) {
+  const sendJson = (status, data) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(JSON.stringify(data));
+  };
+  if ((req.method || "GET").toUpperCase() !== "GET") return sendJson(405, { ok: false, error: "仅支持 GET 请求" });
+  if (!isAllowedOrigin(req)) return sendJson(403, { ok: false, error: "拒绝跨站访问" });
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+  } catch {
+    return sendJson(400, { ok: false, error: "请求地址无效" });
+  }
+  const normalized = normalizeLocalPath(parsedUrl.searchParams.get("path") || "");
+  if (!normalized) return sendJson(400, { ok: false, error: "无效的本地路径" });
+  try {
+    const result = inspect(normalized);
+    return sendJson(200, { ok: true, path: normalized, ...result });
+  } catch (err) {
+    return sendJson(422, { ok: false, error: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -1613,6 +1692,8 @@ function mountFinderRoutes(scope, webServer, liveMonitor) {
   const routes = [
     { kind: "exact", path: "/plugins/finder-reveal/open", handler: (req, res) => void handleOpenRequest(req, res) },
     { kind: "exact", path: "/plugins/finder-reveal/view", handler: (req, res) => handleViewRequest(req, res) },
+    { kind: "exact", path: "/plugins/finder-reveal/watch", handler: (req, res) => handleWatchRequest(req, res) },
+    { kind: "exact", path: "/plugins/finder-reveal/mesh-inspect", handler: (req, res) => handleMeshInspectRequest(req, res) },
     { kind: "exact", path: "/plugins/finder-reveal/zip", handler: (req, res) => void handleZipRequest(req, res) },
     { kind: "exact", path: "/plugins/finder-reveal/diag/composer", handler: (req, res) => void handleComposerDiagRequest(req, res) },
     ...(liveMonitor
