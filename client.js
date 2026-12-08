@@ -1404,7 +1404,10 @@ table[data-dfr-table="1"] code {
             return false;
           }
         });
+        const AUTO_COMPACT_SWEET_SPOT = 65;
+        const WARN_COMPACT_THRESHOLD = 55;
         const [pct, setPct] = useState(null);
+        const [backendManaged, setBackendManaged] = useState(() => Boolean(window.__dshAgyLinkAutoCompactManaged));
         const lastAutoRef = useRef(0);
         const autoRef = useRef(autoCompact);
         autoRef.current = autoCompact;
@@ -1412,13 +1415,15 @@ table[data-dfr-table="1"] code {
         useEffect(() => {
           const tick = () => {
             const nextPct = readContextPercent();
+            const isBackendManaged = Boolean(window.__dshAgyLinkAutoCompactManaged);
             setPct(nextPct);
-            if (nextPct !== null && nextPct >= 85 && autoRef.current && !isConversationBusy()) {
+            setBackendManaged(isBackendManaged);
+            if (!isBackendManaged && nextPct !== null && nextPct >= AUTO_COMPACT_SWEET_SPOT && autoRef.current && !isConversationBusy()) {
               const now = Date.now();
               if (now - lastAutoRef.current > 90_000) {
                 lastAutoRef.current = now;
                 if (sendToComposer("/acompact", { autoSubmit: true })) {
-                  showToast(`上下文已达 ${nextPct}%，已自动触发 /acompact 压缩`);
+                  showToast(`上下文已达 ${nextPct}%（甜点区阈值 ${AUTO_COMPACT_SWEET_SPOT}%），已自动触发 /acompact 压缩`);
                 }
               }
             }
@@ -1439,12 +1444,16 @@ table[data-dfr-table="1"] code {
         };
 
         const onToggleAuto = () => {
+          if (backendManaged) {
+            showToast("已由底层 AGY_CLI_AUTO_COMPACT_OVERRIDE 统一托管自动压缩，避免双层失步");
+            return;
+          }
           const next = !autoCompact;
           setAutoCompact(next);
           try {
             localStorage.setItem(AUTO_COMPACT_KEY, next ? "1" : "0");
           } catch {}
-          showToast(next ? "已开启 ≥85% 自动压缩" : "已关闭自动压缩");
+          showToast(next ? `已开启 ≥${AUTO_COMPACT_SWEET_SPOT}% 甜点区自动压缩` : "已关闭自动压缩");
         };
 
         const onToggleCollapsed = () => {
@@ -1457,10 +1466,10 @@ table[data-dfr-table="1"] code {
 
         let compactClass = "dfr-pill";
         let compactLabel = "⚡ 压缩";
-        if (pct !== null && pct >= 85) {
+        if (pct !== null && pct >= AUTO_COMPACT_SWEET_SPOT) {
           compactClass = "dfr-pill dfr-pill--danger";
           compactLabel = `⚡ 立即压缩 ${pct}%`;
-        } else if (pct !== null && pct >= 75) {
+        } else if (pct !== null && pct >= WARN_COMPACT_THRESHOLD) {
           compactClass = "dfr-pill dfr-pill--warn";
           compactLabel = `⚡ 建议压缩 ${pct}%`;
         }
@@ -1500,11 +1509,13 @@ table[data-dfr-table="1"] code {
                 {
                   key: "auto",
                   type: "button",
-                  className: autoCompact ? "dfr-pill dfr-pill--on" : "dfr-pill",
-                  title: "上下文 ≥85% 且空闲时自动发送 /acompact",
+                  className: backendManaged ? "dfr-pill" : autoCompact ? "dfr-pill dfr-pill--on" : "dfr-pill",
+                  title: backendManaged
+                    ? "已由 dsh-agy-link 底层 AGY_CLI_AUTO_COMPACT_OVERRIDE 单一托管，前端自动退让防失步"
+                    : `上下文 ≥${AUTO_COMPACT_SWEET_SPOT}%（黄金甜点区）且空闲时自动发送 /acompact`,
                   onClick: onToggleAuto,
                 },
-                autoCompact ? "自动压缩:开" : "自动压缩:关",
+                backendManaged ? "自动压缩:底层托管" : autoCompact ? "自动压缩:开" : "自动压缩:关",
               ),
             !collapsed && quickBtn("计划", "/plan ", false, "plan"),
             !collapsed && quickBtn("目标", "/goal ", false, "goal"),
@@ -2987,8 +2998,14 @@ table[data-dfr-table="1"] code {
         const resolveClickableFilePath = (target) => {
           const el = target instanceof Element ? target : target?.parentElement;
           if (!el) return null;
-          // Never hijack clicks inside our own menu / preview modal / live drawer.
-          if (el.closest(`#${MENU_ID}, #${MODAL_ID}, #${RADAR_DRAWER_ID}`)) return null;
+          // Never hijack clicks inside our own overlays or dsh-agy-link owned media/cards.
+          if (
+            el.closest(
+              `#${MENU_ID}, #${MODAL_ID}, #${RADAR_DRAWER_ID}, .agy-lightbox, .agy-embed, .agy-btw-dock, .agy-image-link-chip, [data-agy-link-enhanced="true"], [data-agy-video-enhanced="true"], [data-agy-audio-enhanced="true"]`,
+            )
+          ) {
+            return null;
+          }
           const anchor = el.closest("a[href], [data-path], [data-file-path], [data-filepath]");
           if (!anchor) return null;
           const rawCandidates = [
@@ -3147,6 +3164,7 @@ table[data-dfr-table="1"] code {
           });
         }
 
+        window.__dshWorkspaceFileHandlerOwner = "dsh-finder-reveal";
         document.addEventListener("click", onClick, true);
         document.addEventListener("contextmenu", onContextMenu, true);
         document.addEventListener("pointerdown", onPointerDown, true);
@@ -3154,6 +3172,9 @@ table[data-dfr-table="1"] code {
         window.addEventListener("blur", dismissMenu);
 
         return () => {
+          if (window.__dshWorkspaceFileHandlerOwner === "dsh-finder-reveal") {
+            delete window.__dshWorkspaceFileHandlerOwner;
+          }
           dismissMenu();
           dismissPreviewModal();
           dismissTaskRadarDrawer();
