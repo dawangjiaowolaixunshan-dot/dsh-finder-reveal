@@ -722,3 +722,24 @@ test("installComposerSlotGuard prevents permanent abdicate of composer bar and c
   dispose();
   assert.equal(mockSlots._core.reportEntryError, origFn);
 });
+
+test("extractSessionDialogSnippet strips leading slash command while keeping prompt body", async () => {
+  const { extractSessionDialogSnippet } = await import("./index.js");
+
+  const withSlashPrompt = extractSessionDialogSnippet({
+    events: [
+      { type: "user/message", data: { content: "/grill-me 向内止血：先把产品唯一真相底库立起来" } },
+      { type: "turn/end" },
+    ],
+  });
+  assert.equal(withSlashPrompt.userText, "向内止血：先把产品唯一真相底库立起来");
+
+  const bareCmdOnly = extractSessionDialogSnippet({
+    events: [
+      { type: "user/message", data: { content: "/compact" } },
+      { type: "user/message", data: { content: "/title 自定义标题" } },
+      { type: "turn/end" },
+    ],
+  });
+  assert.equal(bareCmdOnly.userText, "");
+});

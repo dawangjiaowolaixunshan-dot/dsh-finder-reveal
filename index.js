@@ -389,6 +389,17 @@ function extractTextFromContent(content) {
   return "";
 }
 
+function normalizeUserTitleText(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return "";
+  if (!trimmed.startsWith("/")) return trimmed;
+  const match = trimmed.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]+))?$/);
+  if (!match) return trimmed;
+  const cmd = match[1].toLowerCase();
+  if (cmd === "title") return "";
+  return (match[2] || "").trim();
+}
+
 export function extractSessionDialogSnippet(session) {
   const rawEvents =
     typeof session?.snapshotEvents === "function"
@@ -415,8 +426,8 @@ export function extractSessionDialogSnippet(session) {
     if (ev.type === "user/message" || ev.type === "message/user") {
       const srcKind = ev.data?.source?.kind ?? ev.source?.kind;
       if (srcKind && srcKind !== "user") continue;
-      const text = extractTextFromContent(ev.data?.content ?? ev.data?.message?.content ?? ev.content ?? ev.text).trim();
-      if (text && !text.startsWith("/")) userMsgs.push(text);
+      const text = normalizeUserTitleText(extractTextFromContent(ev.data?.content ?? ev.data?.message?.content ?? ev.content ?? ev.text));
+      if (text) userMsgs.push(text);
       continue;
     }
     if (ev.type === "assistant/message" || ev.type === "message/assistant") {
@@ -427,19 +438,27 @@ export function extractSessionDialogSnippet(session) {
     const msg = ev.message || ev.data?.message || ev.payload?.message;
     if (msg && typeof msg === "object") {
       const role = msg.role;
-      const text = extractTextFromContent(msg.content).trim();
-      if (!text || text.startsWith("/")) continue;
-      if (role === "user") userMsgs.push(text);
-      else if (role === "assistant") assistantMsgs.push(text);
+      const rawText = extractTextFromContent(msg.content).trim();
+      if (!rawText) continue;
+      if (role === "user") {
+        const text = normalizeUserTitleText(rawText);
+        if (text) userMsgs.push(text);
+      } else if (role === "assistant") {
+        assistantMsgs.push(rawText);
+      }
     }
   }
 
   if (userMsgs.length === 0 && assistantMsgs.length === 0 && rawMessages.length > 0) {
     for (const msg of rawMessages) {
-      const text = extractTextFromContent(msg?.content).trim();
-      if (!text || text.startsWith("/")) continue;
-      if (msg.role === "user") userMsgs.push(text);
-      else if (msg.role === "assistant") assistantMsgs.push(text);
+      const rawText = extractTextFromContent(msg?.content).trim();
+      if (!rawText) continue;
+      if (msg.role === "user") {
+        const text = normalizeUserTitleText(rawText);
+        if (text) userMsgs.push(text);
+      } else if (msg.role === "assistant") {
+        assistantMsgs.push(rawText);
+      }
     }
     if (turnCount === 0 && assistantMsgs.length > 0) turnCount = assistantMsgs.length;
   }
