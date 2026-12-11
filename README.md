@@ -57,7 +57,7 @@ npm test
 
 ## 安全说明 / Security
 
-- 后端路由（`/plugins/finder-reveal/open`、`/view`、`/zip`、`/watch`、`/live`）仅接受本机同源（`127.0.0.1` / `localhost`）请求；
+- 全部后端 HTTP 路由（`/plugins/finder-reveal/open`、`/view`、`/zip`、`/watch`、`/mesh-inspect`、`/diag/composer`、`/live`、`/live/stream`）均强制接入 DSH 宿主连接准入层（`connection.requestRejection(req)` / `connection.admit(req)`），缺少 `connection` 服务时拒绝挂载，未认证或跨站请求直接返回 `401` / `403`；
 - 预览路由仅开放白名单扩展名（网页、矢量图、音视频、3D 网格），不暴露任意文本/密钥文件读取。
 
 ## License
