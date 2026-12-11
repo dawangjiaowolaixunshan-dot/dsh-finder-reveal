@@ -5,12 +5,15 @@ import test from "node:test";
 
 import { Readable } from "node:stream";
 import {
+  apply,
   buildLiveSessionSnapshot,
+  checkDshConnectionRejection,
   cleanGeneratedTitle,
   extractSessionDialogSnippet,
   fallbackSummarizeTitle,
   forwardCompactCommand,
   generateThreadTopicTitle,
+  guardDshRouteHandler,
   handleComposerDiagRequest,
   handleOpenRequest,
   handleViewRequest,
@@ -844,4 +847,85 @@ test("reviveComposerBarSlot clears abdicated composer bar entry and marks slot d
   assert.equal(abdicated.has(entry), false);
   assert.equal(dirtyCalls.length, 1);
   assert.equal(dirtyCalls[0].key, "conversation.composer.bar");
+});
+
+test("HTTP routes enforce DSH connection admission (requestRejection / admit) and fail closed", () => {
+  globalThis.__DSH_FINDER_ROUTES_MOUNTED__ = false;
+
+  // 1) 无 connection 服务时绝不裸奔挂载
+  const unguardedRoutes = [];
+  apply({
+    webServer: { register: (r) => { unguardedRoutes.push(r); return () => {}; } },
+    effect: (fn) => fn(),
+  });
+  assert.equal(unguardedRoutes.length, 0);
+
+  // 2) 通过 ctx.inject(["webServer", "connection"]) 挂载后，全部路由必须经过 requestRejection 门禁
+  const mountedRoutes = [];
+  let injectDeps = null;
+  let currentRejection = 401;
+  const disposers = [];
+  apply({
+    inject(deps, cb) {
+      injectDeps = deps;
+      cb({
+        webServer: {
+          register: (r) => {
+            mountedRoutes.push(r);
+            return () => {};
+          },
+        },
+        connection: {
+          requestRejection: () => currentRejection,
+        },
+        effect: (fn) => {
+          const d = fn();
+          if (typeof d === "function") disposers.push(d);
+        },
+      });
+    },
+    effect: (fn) => {
+      const d = fn();
+      if (typeof d === "function") disposers.push(d);
+    },
+  });
+
+  assert.deepEqual(injectDeps, ["webServer", "connection"]);
+  assert.ok(mountedRoutes.length >= 6);
+
+  const invokeRoute = (route, req) => {
+    let status = 0;
+    let body = "";
+    const res = {
+      writeHead(code) { status = code; },
+      end(chunk = "") { body += String(chunk); },
+    };
+    route.handler(req, res);
+    return { status, body };
+  };
+
+  // 401 未认证拦截
+  currentRejection = 401;
+  for (const r of mountedRoutes) {
+    const out = invokeRoute(r, { method: "GET", url: r.path, headers: {} });
+    assert.equal(out.status, 401, `${r.path} must reject 401`);
+    assert.equal(out.body, "unauthorized");
+  }
+
+  // 403 跨站拦截
+  currentRejection = 403;
+  const openRoute = mountedRoutes.find((r) => r.path === "/plugins/finder-reveal/open");
+  const out403 = invokeRoute(openRoute, { method: "POST", url: "/plugins/finder-reveal/open", headers: {} });
+  assert.equal(out403.status, 403);
+  assert.equal(out403.body, "forbidden");
+
+  // 3) 兼容仅提供 connection.admit 的宿主与正常放行
+  assert.equal(checkDshConnectionRejection({ admit: () => ({ rejection: 403 }) }, {}), 403);
+  assert.equal(checkDshConnectionRejection({ admit: () => ({ peer: {} }) }, {}), undefined);
+  let called = false;
+  const guarded = guardDshRouteHandler({ requestRejection: () => undefined }, () => { called = true; });
+  guarded({}, { writeHead() {}, end() {} });
+  assert.equal(called, true);
+
+  for (const d of disposers) d();
 });

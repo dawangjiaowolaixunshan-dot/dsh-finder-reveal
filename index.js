@@ -1685,21 +1685,59 @@ export async function handleComposerDiagRequest(
   }
 }
 
-function mountFinderRoutes(scope, webServer, liveMonitor) {
+export function checkDshConnectionRejection(connection, req) {
+  if (!connection) return 401;
+  if (typeof connection.requestRejection === "function") {
+    return connection.requestRejection(req);
+  }
+  if (typeof connection.admit === "function") {
+    const admission = connection.admit(req);
+    return admission && "rejection" in admission ? admission.rejection : undefined;
+  }
+  return 401;
+}
+
+export function guardDshRouteHandler(connection, handler) {
+  return (req, res) => {
+    const rejection = checkDshConnectionRejection(connection, req);
+    if (rejection !== undefined) {
+      res.writeHead(rejection, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(rejection === 401 ? "unauthorized" : "forbidden");
+      return;
+    }
+    return handler(req, res);
+  };
+}
+
+function hasDshConnectionGate(connection) {
+  return Boolean(
+    connection &&
+      (typeof connection.requestRejection === "function" || typeof connection.admit === "function"),
+  );
+}
+
+function mountFinderRoutes(scope, webServer, connection, liveMonitor) {
   if (!webServer || typeof webServer.register !== "function") return false;
+  if (!hasDshConnectionGate(connection)) {
+    writePluginLog("webServer routes skipped: connection admission service unavailable");
+    return false;
+  }
   if (globalThis.__DSH_FINDER_ROUTES_MOUNTED__) return true;
   globalThis.__DSH_FINDER_ROUTES_MOUNTED__ = true;
   const routes = [
-    { kind: "exact", path: "/plugins/finder-reveal/open", handler: (req, res) => void handleOpenRequest(req, res) },
-    { kind: "exact", path: "/plugins/finder-reveal/view", handler: (req, res) => handleViewRequest(req, res) },
-    { kind: "exact", path: "/plugins/finder-reveal/watch", handler: (req, res) => handleWatchRequest(req, res) },
-    { kind: "exact", path: "/plugins/finder-reveal/mesh-inspect", handler: (req, res) => handleMeshInspectRequest(req, res) },
-    { kind: "exact", path: "/plugins/finder-reveal/zip", handler: (req, res) => void handleZipRequest(req, res) },
-    { kind: "exact", path: "/plugins/finder-reveal/diag/composer", handler: (req, res) => void handleComposerDiagRequest(req, res) },
+    { kind: "exact", path: "/plugins/finder-reveal/open", handler: guardDshRouteHandler(connection, (req, res) => void handleOpenRequest(req, res)) },
+    { kind: "exact", path: "/plugins/finder-reveal/view", handler: guardDshRouteHandler(connection, (req, res) => handleViewRequest(req, res)) },
+    { kind: "exact", path: "/plugins/finder-reveal/watch", handler: guardDshRouteHandler(connection, (req, res) => handleWatchRequest(req, res)) },
+    { kind: "exact", path: "/plugins/finder-reveal/mesh-inspect", handler: guardDshRouteHandler(connection, (req, res) => handleMeshInspectRequest(req, res)) },
+    { kind: "exact", path: "/plugins/finder-reveal/zip", handler: guardDshRouteHandler(connection, (req, res) => void handleZipRequest(req, res)) },
+    { kind: "exact", path: "/plugins/finder-reveal/diag/composer", handler: guardDshRouteHandler(connection, (req, res) => void handleComposerDiagRequest(req, res)) },
     ...(liveMonitor
       ? [
-          { kind: "exact", path: "/plugins/finder-reveal/live", handler: (req, res) => void Promise.resolve(liveMonitor.handleSnapshotRequest(req, res)).catch(() => {}) },
-          { kind: "exact", path: "/plugins/finder-reveal/live/stream", handler: (req, res) => void Promise.resolve(liveMonitor.handleStreamRequest(req, res)).catch(() => {}) },
+          { kind: "exact", path: "/plugins/finder-reveal/live", handler: guardDshRouteHandler(connection, (req, res) => void Promise.resolve(liveMonitor.handleSnapshotRequest(req, res)).catch(() => {})) },
+          { kind: "exact", path: "/plugins/finder-reveal/live/stream", handler: guardDshRouteHandler(connection, (req, res) => void Promise.resolve(liveMonitor.handleStreamRequest(req, res)).catch(() => {})) },
         ]
       : []),
   ];
@@ -1720,7 +1758,7 @@ function mountFinderRoutes(scope, webServer, liveMonitor) {
   } else {
     registerAll();
   }
-  writePluginLog("webServer exact routes registered", { paths: routes.map((r) => r.path) });
+  writePluginLog("webServer exact routes registered with DSH connection admission gate", { paths: routes.map((r) => r.path) });
   return true;
 }
 
@@ -1780,6 +1818,7 @@ export function apply(ctx, config = {}) {
   if (config?.enabled === false) return;
   writePluginLog("apply started", {
     hasWebServer: Boolean(safeCtxGet(ctx, "webServer")),
+    hasConnection: Boolean(safeCtxGet(ctx, "connection")),
     hasSessionTitle: Boolean(safeCtxGet(ctx, "sessionTitle")),
     hasCommands: Boolean(safeCtxGet(ctx, "commands")),
   });
@@ -1791,14 +1830,16 @@ export function apply(ctx, config = {}) {
 
   let routesMounted = false;
   const directWs = safeCtxGet(ctx, "webServer");
-  if (directWs) {
-    routesMounted = mountFinderRoutes(ctx, directWs, liveMonitor);
+  const directConn = safeCtxGet(ctx, "connection");
+  if (directWs && directConn) {
+    routesMounted = mountFinderRoutes(ctx, directWs, directConn, liveMonitor);
   }
   if (!routesMounted && typeof ctx?.inject === "function") {
-    ctx.inject(["webServer"], (sub) => {
+    ctx.inject(["webServer", "connection"], (sub) => {
       if (routesMounted) return;
       const ws = safeCtxGet(sub, "webServer");
-      if (ws) routesMounted = mountFinderRoutes(sub, ws, liveMonitor);
+      const conn = safeCtxGet(sub, "connection");
+      if (ws && conn) routesMounted = mountFinderRoutes(sub, ws, conn, liveMonitor);
     });
   }
 

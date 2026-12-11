@@ -1,7 +1,7 @@
 {
   "name": "dsh-finder-reveal",
-  "version": "1.2.0",
-  "description": "DeepSeek Harness desktop power-pack: right-click Finder reveal & ZIP export, in-app HTML/SVG/audio/video preview, composer-bar one-tap & auto /compact, and responsive zero-scroll Markdown tables with card view.",
+  "version": "1.2.1",
+  "description": "DeepSeek Harness desktop power-pack: live task progress monitor, composer one-tap & 65% sweet-spot auto /compact, quick slash buttons, live-reload HTML error-fixing canvas, 3D STL/3MF preview, right-click Finder reveal & ZIP export, responsive Markdown table cards, and auto thread titling.",
   "type": "module",
   "license": "MIT",
   "author": "dawangjiaowolaixunshan-dot",
@@ -35,6 +35,9 @@
     "README.md",
     "LICENSE"
   ],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -65,10 +68,15 @@
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
+    "live-monitor",
+    "progress",
+    "compact",
+    "slash-commands",
     "finder",
     "reveal",
     "preview",
-    "compact",
+    "html-canvas",
+    "3d-preview",
     "markdown-table",
     "macos"
   ]
